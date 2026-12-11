@@ -4,8 +4,8 @@ import { X, QrCode, CreditCard, FileText, Barcode, Bot } from 'lucide-react';
 
 const MobileMenu = ({ isOpen, onClose }) => {
   const menuItems = [
-    { to: '/harness', label: 'Harness IA', icon: Bot },
-    { to: '/rag', label: 'RAG Builder', icon: FileText },
+    { to: '/harness', label: 'Asistente', icon: Bot },
+    { to: '/rag', label: 'Vcard Rag Builder', icon: FileText },
     { to: '/dashboard', label: 'QR Vcard', icon: QrCode },
     { to: '/folios', label: 'Qrs', icon: Barcode },
     { to: '/settings', label: 'Tarjetas', icon: CreditCard },
@@ -87,9 +87,9 @@ const Header = ({ size = 'md' }) => {
 
   return (
     <>
-      {/* Trigger área para el borde */}
+      {/* Trigger área para el borde (solo móvil) */}
       <div
-        className="fixed top-0 left-0 w-2 h-full z-40"
+        className="fixed top-0 left-0 w-2 h-full z-40 md:hidden"
         onMouseEnter={() => setIsHovering(true)}
         onMouseLeave={() => setIsHovering(false)}
       />
@@ -104,29 +104,6 @@ const Header = ({ size = 'md' }) => {
             className="w-40 h-20 p-2 transition-transform duration-300 hover:scale-110"
           />
         </Link>
-
-      
-
-        <nav className="hidden md:flex space-x-4">
-          {[
-            { to: '/harness', label: 'Harness IA' },
-            { to: '/rag', label: 'RAG Builder' },
-            { to: '/dashboard', label: 'QR Vcard' },
-            { to: '/cheques', label: 'Cheques' },
-            { to: '/folios', label: 'Creador QRs' },
-            { to: '/settings', label: 'Tarjetas' },
-            { to: '/profile', label: 'Codigo de barras ' },
-            { to: '/fileconverter', label: 'Convertidor xlsx' },
-          ].map((link) => (
-            <Link
-              to={link.to}
-              key={link.to}
-              className="text-gray-700 text-xs relative hover:text-blue-600 after:absolute after:left-0 after:bottom-0 after:w-0 after:h-0.5 after:bg-blue-600 after:transition-all after:duration-300 hover:after:w-full"
-            >
-              {link.label}
-            </Link>
-          ))}
-        </nav>
 
         <div className="flex items-center space-x-4">
           <span className="hidden md:block">

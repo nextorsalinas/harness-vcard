@@ -1,9 +1,10 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Card, CardContent, Typography, Box } from '@mui/material';
 import { QrCode, CreditCard, FileUp, FileText, BarChart, Bot } from 'lucide-react';
 
 const Inicio = () => {
+  const location = useLocation();
   const guides = [
     {
       to: '/harness',
@@ -61,45 +62,51 @@ const Inicio = () => {
 
   return (
     <Box p={2}>
-      <Typography variant="h4" align="center" fontWeight="bold" gutterBottom>
+      <Typography variant="h5" align="center" fontWeight="bold" gutterBottom>
         HarNess vcard
       </Typography>
       <Box
-        display="grid"
-        gridTemplateColumns="repeat(auto-fit, minmax(250px, 1fr))"
-        gap={3}
+        display="flex"
+        flexDirection="column"
+        gap={2}
       >
-        {guides.map((guide, index) => (
-          <Card
-            component={Link}
-            to={guide.to}
-            key={index}
-            sx={{
-              textDecoration: 'none',
-              display: 'flex',
-              flexDirection: 'row',
-              alignItems: 'center',
-              padding: 2,
-              backgroundColor: '#fff',
-              boxShadow: 3,
-              '&:hover': {
-                transform: 'scale(1.05)',
-                transition: 'transform 0.3s ease-in-out',
-                boxShadow: 6,
-              },
-            }}
-          >
-            <Box pr={2}>{guide.icon}</Box>
-            <CardContent>
-              <Typography variant="h6" fontWeight="600">
-                {guide.title}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                {guide.description}
-              </Typography>
-            </CardContent>
-          </Card>
-        ))}
+        {guides.map((guide, index) => {
+          const isActive =
+            location.pathname === guide.to ||
+            (location.pathname === '/' && guide.to === '/harness');
+          return (
+            <Card
+              component={Link}
+              to={guide.to}
+              key={index}
+              sx={{
+                textDecoration: 'none',
+                display: 'flex',
+                flexDirection: 'row',
+                alignItems: 'center',
+                padding: 1.5,
+                backgroundColor: isActive ? '#EFF6FF' : '#fff',
+                border: isActive ? '2px solid #2563EB' : '1px solid #E5E7EB',
+                boxShadow: isActive ? 4 : 1,
+                '&:hover': {
+                  transform: 'scale(1.02)',
+                  transition: 'transform 0.2s ease-in-out',
+                  boxShadow: 4,
+                },
+              }}
+            >
+              <Box pr={1.5}>{guide.icon}</Box>
+              <CardContent sx={{ padding: '4px 8px !important' }}>
+                <Typography variant="subtitle1" fontWeight="600" lineHeight={1.2}>
+                  {guide.title}
+                </Typography>
+                <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
+                  {guide.description}
+                </Typography>
+              </CardContent>
+            </Card>
+          );
+        })}
       </Box>
     </Box>
   );

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BrowserRouter as Router, Route, Routes } from 'react-router-dom';
+import { BrowserRouter as Router, Route, Routes, useLocation } from 'react-router-dom';
 import Header from './components/Header';
 import SideNav from './components/SideNav';
 import Dashboard from './components/Dashboard';
@@ -13,27 +13,46 @@ import AiHarness from './components/AiHarness';
 import RagStudio from './components/RagStudio';
 import RagEmbedChat from './components/RagEmbedChat';
 
-const MainLayout = ({ isSideNavOpen, toggleSideNav }) => (
-  <div className="flex h-screen">
-    <SideNav isOpen={isSideNavOpen} toggle={toggleSideNav} />
-    <div className="flex-1 flex flex-col">
+const MainLayout = ({ isSideNavOpen, toggleSideNav }) => {
+  const location = useLocation();
+  const isHome = location.pathname === '/';
+
+  return (
+    <div className="flex flex-col h-screen">
+      <SideNav isOpen={isSideNavOpen} toggle={toggleSideNav} />
       <Header toggle={toggleSideNav} />
-      <main className="flex-grow p-4 bg-gray-50">
-        <Routes>
-          <Route path="/" element={<Inicio />} />
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/cheques" element={<Cheques />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="/profile" element={<Profile />} />
-          <Route path="/folios" element={<Folios />} />
-          <Route path="/fileconverter" element={<FileConverter />} />
-          <Route path="/harness" element={<AiHarness />} />
-          <Route path="/rag" element={<RagStudio />} />
-        </Routes>
-      </main>
+
+      {/* Pantalla dividida en tablet/escritorio (md:); en móvil alterna lista vs herramienta */}
+      <div className="flex-1 flex overflow-hidden">
+        <aside
+          className={`${
+            isHome ? 'w-full md:w-80 lg:w-96' : 'hidden md:block md:w-80 lg:w-96'
+          } border-r bg-white overflow-y-auto shrink-0`}
+        >
+          <Inicio />
+        </aside>
+
+        <main
+          className={`${
+            isHome ? 'hidden md:block' : 'block'
+          } flex-1 overflow-y-auto p-4 md:p-6 bg-gray-50`}
+        >
+          <Routes>
+            <Route path="/" element={<AiHarness />} />
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/cheques" element={<Cheques />} />
+            <Route path="/settings" element={<Settings />} />
+            <Route path="/profile" element={<Profile />} />
+            <Route path="/folios" element={<Folios />} />
+            <Route path="/fileconverter" element={<FileConverter />} />
+            <Route path="/harness" element={<AiHarness />} />
+            <Route path="/rag" element={<RagStudio />} />
+          </Routes>
+        </main>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 const App = () => {
   const [isSideNavOpen, setIsSideNavOpen] = useState(false);
