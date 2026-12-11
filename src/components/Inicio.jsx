@@ -8,8 +8,8 @@ const Inicio = () => {
     {
       to: '/harness',
       icon: <Bot style={{ color: '#2563EB', fontSize: '40px' }} />,
-      title: 'Harness IA (DeepSeek)',
-      description: 'Asistente IA que ejecuta las herramientas y expone MCP.',
+      title: 'Asistente',
+      description: 'Pide lo que necesites por chat y lo hago por ti al instante.',
     },
     {
       to: '/rag',
