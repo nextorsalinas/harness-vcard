@@ -91,7 +91,7 @@ const Inicio = () => {
   return (
     <Box p={2}>
       <Typography variant="h5" align="center" fontWeight="bold" gutterBottom>
-        HarNess vcard
+        Arnes
       </Typography>
       <Box
         display="flex"
