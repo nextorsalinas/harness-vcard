@@ -14,8 +14,8 @@ const Inicio = () => {
     {
       to: '/rag',
       icon: <FileText style={{ color: '#059669', fontSize: '40px' }} />,
-      title: 'RAG Builder (PDF/OCR)',
-      description: 'Sube carpetas de PDFs/imágenes, configura un agente y genera chat embebible.',
+      title: 'Vcard Rag Builder',
+      description: 'Sube tus documentos o imágenes, arma tu asistente y compártelo en cualquier web.',
     },
     {
       to: '/settings',
