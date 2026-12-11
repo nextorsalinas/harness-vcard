@@ -62,7 +62,7 @@ const Inicio = () => {
   return (
     <Box p={2}>
       <Typography variant="h4" align="center" fontWeight="bold" gutterBottom>
-        harNess vcard
+        HarNess vcard
       </Typography>
       <Box
         display="grid"
