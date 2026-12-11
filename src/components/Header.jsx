@@ -5,6 +5,7 @@ import { X, QrCode, CreditCard, FileText, Barcode, Bot } from 'lucide-react';
 const MobileMenu = ({ isOpen, onClose }) => {
   const menuItems = [
     { to: '/harness', label: 'Harness IA', icon: Bot },
+    { to: '/rag', label: 'RAG Builder', icon: FileText },
     { to: '/dashboard', label: 'QR Vcard', icon: QrCode },
     { to: '/folios', label: 'Qrs', icon: Barcode },
     { to: '/settings', label: 'Tarjetas', icon: CreditCard },
@@ -109,6 +110,7 @@ const Header = ({ size = 'md' }) => {
         <nav className="hidden md:flex space-x-4">
           {[
             { to: '/harness', label: 'Harness IA' },
+            { to: '/rag', label: 'RAG Builder' },
             { to: '/dashboard', label: 'QR Vcard' },
             { to: '/cheques', label: 'Cheques' },
             { to: '/folios', label: 'Creador QRs' },

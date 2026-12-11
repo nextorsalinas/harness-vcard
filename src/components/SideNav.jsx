@@ -34,6 +34,9 @@ const SideNav = ({ isOpen, toggle }) => {
           <Link to="/harness" className="text-gray-700 hover:text-teal-400 text-lg font-medium" onClick={toggle}>
             Harness IA
           </Link>
+          <Link to="/rag" className="text-gray-700 hover:text-teal-400 text-lg font-medium" onClick={toggle}>
+            RAG Builder
+          </Link>
           <Link to="/dashboard" className="text-gray-700 hover:text-teal-400 text-lg font-medium" onClick={toggle}>
             QR
           </Link>

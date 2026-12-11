@@ -12,6 +12,12 @@ const Inicio = () => {
       description: 'Asistente IA que ejecuta las herramientas y expone MCP.',
     },
     {
+      to: '/rag',
+      icon: <FileText style={{ color: '#059669', fontSize: '40px' }} />,
+      title: 'RAG Builder (PDF/OCR)',
+      description: 'Sube carpetas de PDFs/imágenes, configura un agente y genera chat embebible.',
+    },
+    {
       to: '/settings',
       icon: <FileText style={{ color: '#FF9800', fontSize: '40px' }} />,
       title: 'Tarjetas de Acceso',
