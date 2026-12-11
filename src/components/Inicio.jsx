@@ -90,9 +90,18 @@ const Inicio = () => {
 
   return (
     <Box p={2}>
-      <Typography variant="h5" align="center" fontWeight="bold" gutterBottom>
-        Arnes
-      </Typography>
+      <div className="mb-4 bg-[#121214] text-white rounded-xl px-4 py-3 flex items-center justify-center gap-3 shadow-sm">
+        <div className="w-9 h-9 overflow-hidden rounded-lg flex items-center justify-center shrink-0">
+          <img
+            src="/arneslogo.jpeg"
+            alt="Arnes Vcard"
+            className="w-full h-full object-cover object-[50%_36%] scale-150"
+          />
+        </div>
+        <Typography variant="h6" fontWeight="700" className="text-white tracking-tight">
+          Arnes Vcard
+        </Typography>
+      </div>
       <Box
         display="flex"
         flexDirection="column"

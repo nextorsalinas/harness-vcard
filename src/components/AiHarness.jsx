@@ -122,13 +122,15 @@ const AiHarness = () => {
       <div className="max-w-3xl w-full mx-auto flex flex-col flex-1">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-2.5">
-            <img
-              src="/arneslogo.jpeg"
-              alt="Arnes"
-              className="w-8 h-8 rounded-lg object-cover border border-[#27272A]"
-            />
+            <div className="w-8 h-8 rounded-lg overflow-hidden flex items-center justify-center border border-[#27272A]">
+              <img
+                src="/arneslogo.jpeg"
+                alt="Arnes Vcard"
+                className="w-full h-full object-cover object-[50%_36%] scale-150"
+              />
+            </div>
             <span className="text-xl font-semibold tracking-tight text-white">
-              Arnes
+              Arnes Vcard
             </span>
           </div>
 
