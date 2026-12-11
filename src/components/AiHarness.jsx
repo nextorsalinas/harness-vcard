@@ -4,29 +4,9 @@ import {
   SlidersHorizontal,
   ArrowUp,
   Download,
-  Sparkles,
   CheckCircle2,
   X,
 } from "lucide-react";
-
-const QUICK_PROMPTS = [
-  {
-    label: "QR VCard",
-    text: "Genera un QR VCard de psicofarma para el usuario juan.perez",
-  },
-  {
-    label: "QR WhatsApp",
-    text: "Crea un QR de WhatsApp para el teléfono 5512345678 con el mensaje Hola",
-  },
-  {
-    label: "Tarjeta de Acceso",
-    text: "Genera una tarjeta de acceso para el clientId 12345 del Dr. Gómez",
-  },
-  {
-    label: "Buscar Cheque",
-    text: "Busca en el catálogo de cheques productos de Benavides",
-  },
-];
 
 const AiHarness = () => {
   const [messages, setMessages] = useState([]);
@@ -35,7 +15,6 @@ const AiHarness = () => {
     () => sessionStorage.getItem("deepseek_api_key") || ""
   );
   const [showKeyInput, setShowKeyInput] = useState(false);
-  const [showSuggestions, setShowSuggestions] = useState(true);
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef(null);
 
@@ -121,17 +100,12 @@ const AiHarness = () => {
       {/* Encabezado estilo Devin */}
       <div className="max-w-3xl w-full mx-auto flex flex-col flex-1">
         <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg overflow-hidden flex items-center justify-center border border-[#27272A]">
-              <img
-                src="/arneslogo.jpeg"
-                alt="Arnes Vcard"
-                className="w-full h-full object-cover object-[50%_36%] scale-150"
-              />
-            </div>
-            <span className="text-xl font-semibold tracking-tight text-white">
-              Arnes Vcard
-            </span>
+          <div className="flex items-center">
+            <img
+              src="/isotipo.jpeg"
+              alt="Arnes"
+              className="h-10 w-auto object-contain rounded-lg"
+            />
           </div>
 
           {hasMessages && (
@@ -176,15 +150,24 @@ const AiHarness = () => {
                   msg.role === "user" ? "items-end" : "items-start"
                 }`}
               >
-                <div
-                  className={`max-w-[88%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
-                    msg.role === "user"
-                      ? "bg-[#27272A] text-white border border-[#3F3F46]"
-                      : "text-[#E4E4E7]"
-                  }`}
-                >
-                  {msg.content}
-                </div>
+                {msg.role === "assistant" ? (
+                  <div className="flex items-start gap-2.5 max-w-[92%]">
+                    <div className="w-7 h-7 rounded-full overflow-hidden border border-[#2E2E32] shrink-0 mt-0.5 bg-[#121214]">
+                      <img
+                        src="/isotipo.jpeg"
+                        alt="Arnes"
+                        className="w-full h-full object-cover object-[32%_50%] scale-[2.6]"
+                      />
+                    </div>
+                    <div className="rounded-2xl px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap text-[#E4E4E7]">
+                      {msg.content}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="max-w-[88%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap bg-[#27272A] text-white border border-[#3F3F46]">
+                    {msg.content}
+                  </div>
+                )}
 
                 {msg.toolEvents && msg.toolEvents.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
@@ -272,9 +255,9 @@ const AiHarness = () => {
             <div className="flex items-center gap-2 text-xs text-[#A1A1AA]">
               <button
                 type="button"
-                onClick={() => setShowSuggestions((v) => !v)}
+                onClick={() => setMessages([])}
                 className="p-1.5 rounded-lg hover:bg-[#27272A] hover:text-white transition-colors"
-                title="Sugerencias"
+                title="Nueva conversación"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -306,27 +289,6 @@ const AiHarness = () => {
             </div>
           </div>
         </form>
-
-        {/* Sugerencias rápidas debajo */}
-        {showSuggestions && !hasMessages && (
-          <div className="mt-5">
-            <div className="text-xs text-[#71717A] mb-2.5">Sugerencias rápidas</div>
-            <div className="flex flex-wrap gap-2">
-              {QUICK_PROMPTS.map((item) => (
-                <button
-                  key={item.label}
-                  type="button"
-                  onClick={() => sendMessage(item.text)}
-                  disabled={loading}
-                  className="inline-flex items-center gap-1.5 text-xs bg-[#1C1C1F] hover:bg-[#27272A] text-[#D4D4D8] border border-[#2E2E32] px-3 py-1.5 rounded-full transition-colors"
-                >
-                  <Sparkles className="w-3 h-3 text-[#A1A1AA]" />
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );
