@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BrowserRouter as Router, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Route, Routes } from 'react-router-dom';
 import Header from './components/Header';
 import SideNav from './components/SideNav';
 import Dashboard from './components/Dashboard';
@@ -14,29 +14,18 @@ import RagStudio from './components/RagStudio';
 import RagEmbedChat from './components/RagEmbedChat';
 
 const MainLayout = ({ isSideNavOpen, toggleSideNav }) => {
-  const location = useLocation();
-  const isHome = location.pathname === '/';
-
   return (
     <div className="flex flex-col h-screen">
       <SideNav isOpen={isSideNavOpen} toggle={toggleSideNav} />
       <Header toggle={toggleSideNav} />
 
-      {/* Pantalla dividida en tablet/escritorio (md:); en móvil alterna lista vs herramienta */}
+      {/* En móvil: acordeón dentro de Inicio; en tablet/escritorio (md:): pantalla dividida */}
       <div className="flex-1 flex overflow-hidden">
-        <aside
-          className={`${
-            isHome ? 'w-full md:w-80 lg:w-96' : 'hidden md:block md:w-80 lg:w-96'
-          } border-r bg-white overflow-y-auto shrink-0`}
-        >
+        <aside className="w-full md:w-80 lg:w-96 border-r bg-white overflow-y-auto shrink-0">
           <Inicio />
         </aside>
 
-        <main
-          className={`${
-            isHome ? 'hidden md:block' : 'block'
-          } flex-1 overflow-y-auto p-4 md:p-6 bg-gray-50`}
-        >
+        <main className="hidden md:block flex-1 overflow-y-auto p-6 bg-gray-50">
           <Routes>
             <Route path="/" element={<AiHarness />} />
             <Route path="/dashboard" element={<Dashboard />} />

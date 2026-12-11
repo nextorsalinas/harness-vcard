@@ -1,10 +1,38 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Card, CardContent, Typography, Box } from '@mui/material';
-import { QrCode, CreditCard, FileUp, FileText, BarChart, Bot } from 'lucide-react';
+import { QrCode, CreditCard, FileUp, FileText, BarChart, Bot, ChevronDown } from 'lucide-react';
+import AiHarness from './AiHarness';
+import RagStudio from './RagStudio';
+import Settings from './Settings';
+import Dashboard from './Dashboard';
+import Folios from './Folios';
+import Profile from './Profile';
+import Cheques from './Cheques';
+import FileConverter from './FileConverter';
+
+const TOOL_COMPONENTS = {
+  '/harness': AiHarness,
+  '/rag': RagStudio,
+  '/settings': Settings,
+  '/dashboard': Dashboard,
+  '/folios': Folios,
+  '/profile': Profile,
+  '/cheques': Cheques,
+  '/fileconverter': FileConverter,
+};
 
 const Inicio = () => {
   const location = useLocation();
+  const [mobileOpenRoute, setMobileOpenRoute] = useState(
+    location.pathname !== '/' ? location.pathname : null
+  );
+
+  useEffect(() => {
+    if (location.pathname !== '/') {
+      setMobileOpenRoute(location.pathname);
+    }
+  }, [location.pathname]);
   const guides = [
     {
       to: '/harness',
@@ -74,37 +102,63 @@ const Inicio = () => {
           const isActive =
             location.pathname === guide.to ||
             (location.pathname === '/' && guide.to === '/harness');
+          const isMobileExpanded = mobileOpenRoute === guide.to;
+          const ToolComponent = TOOL_COMPONENTS[guide.to];
+
           return (
-            <Card
-              component={Link}
-              to={guide.to}
-              key={index}
-              sx={{
-                textDecoration: 'none',
-                display: 'flex',
-                flexDirection: 'row',
-                alignItems: 'center',
-                padding: 1.5,
-                backgroundColor: isActive ? '#EFF6FF' : '#fff',
-                border: isActive ? '2px solid #2563EB' : '1px solid #E5E7EB',
-                boxShadow: isActive ? 4 : 1,
-                '&:hover': {
-                  transform: 'scale(1.02)',
-                  transition: 'transform 0.2s ease-in-out',
-                  boxShadow: 4,
-                },
-              }}
-            >
-              <Box pr={1.5}>{guide.icon}</Box>
-              <CardContent sx={{ padding: '4px 8px !important' }}>
-                <Typography variant="subtitle1" fontWeight="600" lineHeight={1.2}>
-                  {guide.title}
-                </Typography>
-                <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
-                  {guide.description}
-                </Typography>
-              </CardContent>
-            </Card>
+            <div key={index}>
+              <Card
+                component={Link}
+                to={guide.to}
+                onClick={(e) => {
+                  if (window.innerWidth < 768) {
+                    e.preventDefault();
+                    setMobileOpenRoute((prev) =>
+                      prev === guide.to ? null : guide.to
+                    );
+                  }
+                }}
+                sx={{
+                  textDecoration: 'none',
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  padding: 1.5,
+                  backgroundColor: isActive || isMobileExpanded ? '#EFF6FF' : '#fff',
+                  border:
+                    isActive || isMobileExpanded
+                      ? '2px solid #2563EB'
+                      : '1px solid #E5E7EB',
+                  boxShadow: isActive || isMobileExpanded ? 4 : 1,
+                  '&:hover': {
+                    transform: 'scale(1.02)',
+                    transition: 'transform 0.2s ease-in-out',
+                    boxShadow: 4,
+                  },
+                }}
+              >
+                <Box pr={1.5}>{guide.icon}</Box>
+                <CardContent sx={{ padding: '4px 8px !important', flex: 1 }}>
+                  <Typography variant="subtitle1" fontWeight="600" lineHeight={1.2}>
+                    {guide.title}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
+                    {guide.description}
+                  </Typography>
+                </CardContent>
+                <ChevronDown
+                  className={`w-5 h-5 text-gray-500 md:hidden transition-transform duration-200 ${
+                    isMobileExpanded ? 'rotate-180 text-blue-600' : ''
+                  }`}
+                />
+              </Card>
+
+              {isMobileExpanded && ToolComponent && (
+                <div className="md:hidden mt-2 p-3 bg-gray-50 border border-blue-200 rounded-xl overflow-x-auto">
+                  <ToolComponent />
+                </div>
+              )}
+            </div>
           );
         })}
       </Box>
