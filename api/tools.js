@@ -1,0 +1,364 @@
+const fs = require("fs");
+const path = require("path");
+const QRCode = require("qrcode");
+const XLSX = require("xlsx");
+
+const VCARD_BASE_URLS = {
+  psicofarma: "https://www.psicofarma.tech/vcard/index.php?view=vcadmin&link=",
+  biogentec: "https://www.biogentec.com.mx/vcard/index.php?view=vcadmin&link=",
+};
+
+let cachedCatalog = null;
+
+function loadCatalogData() {
+  if (cachedCatalog) return cachedCatalog;
+  try {
+    const filePath = path.join(process.cwd(), "src", "data", "catalogData.js");
+    const raw = fs.readFileSync(filePath, "utf8");
+    const match = raw.match(/export\s+const\s+catalogData\s*=\s*(\[[\s\S]*\])\s*;?\s*$/);
+    if (!match) return [];
+    // catalogData.js is a plain JS array literal with unquoted keys
+    const fn = new Function(`return ${match[1]};`);
+    cachedCatalog = fn();
+    return Array.isArray(cachedCatalog) ? cachedCatalog : [];
+  } catch (err) {
+    console.error("Error loading catalogData:", err.message);
+    return [];
+  }
+}
+
+const TOOL_DEFINITIONS = [
+  {
+    name: "generate_vcard_qr",
+    description:
+      "Genera la URL de VCard (psicofarma o biogentec) y su código QR en formato PNG DataURL para un usuario.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        username: {
+          type: "string",
+          description: "Nombre de usuario o identificador del enlace VCard.",
+        },
+        domain: {
+          type: "string",
+          enum: ["psicofarma", "biogentec"],
+          description: "Dominio base de la VCard. Por defecto psicofarma.",
+        },
+        color: {
+          type: "string",
+          description: "Color hexadecimal del QR (ej. #000000).",
+        },
+      },
+      required: ["username"],
+    },
+  },
+  {
+    name: "generate_access_card",
+    description:
+      "Genera los datos y el código QR de una tarjeta de acceso a doctorcercademi.com.mx usando el clientId.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clientId: {
+          type: "string",
+          description: "ID del cliente / médico en la plataforma.",
+        },
+        doctorName: {
+          type: "string",
+          description: "Nombre del médico a mostrar en la tarjeta.",
+        },
+        password: {
+          type: "string",
+          description: "Contraseña o clave de acceso opcional.",
+        },
+      },
+      required: ["clientId"],
+    },
+  },
+  {
+    name: "generate_custom_qr",
+    description:
+      "Genera un código QR personalizado de tipo WhatsApp, Web o VCard 3.0.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        type: {
+          type: "string",
+          enum: ["whatsapp", "web", "vcard"],
+          description: "Tipo de QR a generar.",
+        },
+        phone: {
+          type: "string",
+          description: "Teléfono (10 dígitos para WhatsApp MX o completo para VCard).",
+        },
+        message: {
+          type: "string",
+          description: "Mensaje prellenado (solo tipo whatsapp).",
+        },
+        url: {
+          type: "string",
+          description: "URL destino (solo tipo web).",
+        },
+        firstName: { type: "string", description: "Nombre (tipo vcard)." },
+        lastName: { type: "string", description: "Apellido (tipo vcard)." },
+        email: { type: "string", description: "Correo (tipo vcard)." },
+        company: { type: "string", description: "Empresa (tipo vcard)." },
+        title: { type: "string", description: "Puesto o especialidad (tipo vcard)." },
+        color: { type: "string", description: "Color hex del QR (ej. #000000)." },
+      },
+      required: ["type"],
+    },
+  },
+  {
+    name: "search_cheque_catalog",
+    description:
+      "Busca productos y farmacias disponibles en el catálogo de cheques digitales.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Texto a buscar por nombre de producto o farmacia (ej. Benavides, Kriadex).",
+        },
+        limit: {
+          type: "number",
+          description: "Máximo de resultados a devolver (por defecto 10).",
+        },
+      },
+    },
+  },
+  {
+    name: "prepare_barcode_batch",
+    description:
+      "Valida y prepara una lista de códigos de barras CODE128 (máximo 1000 códigos).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        codes: {
+          type: "array",
+          items: { type: "string" },
+          description: "Lista de códigos alfanuméricos o numéricos para CODE128.",
+        },
+      },
+      required: ["codes"],
+    },
+  },
+  {
+    name: "convert_tabular_data",
+    description:
+      "Convierte datos tabulares entre CSV, TSV y JSON.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        inputData: {
+          type: "string",
+          description: "Contenido en texto CSV, TSV o JSON (arreglo de objetos).",
+        },
+        inputFormat: {
+          type: "string",
+          enum: ["csv", "tsv", "json"],
+          description: "Formato de entrada.",
+        },
+        outputFormat: {
+          type: "string",
+          enum: ["csv", "tsv", "json"],
+          description: "Formato de salida deseado.",
+        },
+      },
+      required: ["inputData", "inputFormat", "outputFormat"],
+    },
+  },
+];
+
+function getOpenAITools() {
+  return TOOL_DEFINITIONS.map((tool) => ({
+    type: "function",
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema,
+    },
+  }));
+}
+
+async function generateQrDataUrl(payload, color = "#000000") {
+  return QRCode.toDataURL(payload, {
+    width: 320,
+    margin: 2,
+    color: {
+      dark: /^#[0-9A-Fa-f]{6}$/.test(color) ? color : "#000000",
+      light: "#ffffff",
+    },
+  });
+}
+
+async function executeTool(name, args = {}) {
+  switch (name) {
+    case "generate_vcard_qr": {
+      const username = String(args.username || "").trim();
+      if (!username) {
+        return { error: "El parámetro 'username' es requerido." };
+      }
+      const domain = VCARD_BASE_URLS[args.domain] ? args.domain : "psicofarma";
+      const url = VCARD_BASE_URLS[domain] + encodeURIComponent(username);
+      const qrDataUrl = await generateQrDataUrl(url, args.color);
+      return {
+        domain,
+        username,
+        url,
+        qrDataUrl,
+        artifact: {
+          type: "qr",
+          title: `QR VCard (${domain}) - ${username}`,
+          subtitle: url,
+          imageDataUrl: qrDataUrl,
+          filename: `vcard-${domain}-${username}.png`,
+        },
+      };
+    }
+
+    case "generate_access_card": {
+      const clientId = String(args.clientId || "").trim();
+      if (!clientId) {
+        return { error: "El parámetro 'clientId' es requerido." };
+      }
+      const url = `https://doctorcercademi.com.mx/vcard/?view=medvcard&client_id=${encodeURIComponent(clientId)}`;
+      const qrDataUrl = await generateQrDataUrl(url);
+      return {
+        clientId,
+        doctorName: args.doctorName || "",
+        password: args.password || "",
+        url,
+        qrDataUrl,
+        artifact: {
+          type: "qr",
+          title: `Tarjeta de Acceso - ${args.doctorName || clientId}`,
+          subtitle: url,
+          imageDataUrl: qrDataUrl,
+          filename: `tarjeta-${clientId}.png`,
+        },
+      };
+    }
+
+    case "generate_custom_qr": {
+      const type = args.type;
+      let payload = "";
+      let title = "Código QR";
+
+      if (type === "whatsapp") {
+        const phone = String(args.phone || "").replace(/\D/g, "");
+        if (!phone) return { error: "Falta el teléfono para QR de WhatsApp." };
+        const formatted = phone.startsWith("52") ? phone : `52${phone}`;
+        const msg = args.message ? `?text=${encodeURIComponent(args.message)}` : "";
+        payload = `https://wa.me/${formatted}${msg}`;
+        title = `QR WhatsApp (${formatted})`;
+      } else if (type === "web") {
+        if (!args.url) return { error: "Falta la URL para QR web." };
+        payload = String(args.url).trim();
+        title = `QR Web`;
+      } else if (type === "vcard") {
+        if (!args.firstName || !args.phone) {
+          return { error: "Para VCard se requiere al menos firstName y phone." };
+        }
+        payload = [
+          "BEGIN:VCARD",
+          "VERSION:3.0",
+          `N:${args.lastName || ""};${args.firstName}`,
+          `FN:${args.firstName}${args.lastName ? " " + args.lastName : ""}`,
+          `ORG:${args.company || ""}`,
+          `TITLE:${args.title || ""}`,
+          `TEL;TYPE=WORK,VOICE:${args.phone}`,
+          `EMAIL:${args.email || ""}`,
+          "END:VCARD",
+        ].join("\n");
+        title = `QR VCard 3.0 - ${args.firstName} ${args.lastName || ""}`.trim();
+      } else {
+        return { error: `Tipo de QR no soportado: ${type}` };
+      }
+
+      const qrDataUrl = await generateQrDataUrl(payload, args.color);
+      return {
+        type,
+        payload,
+        qrDataUrl,
+        artifact: {
+          type: "qr",
+          title,
+          subtitle: payload,
+          imageDataUrl: qrDataUrl,
+          filename: `qr-${type}.png`,
+        },
+      };
+    }
+
+    case "search_cheque_catalog": {
+      const catalog = loadCatalogData();
+      const query = String(args.query || "").trim().toLowerCase();
+      const limit = Math.min(Math.max(Number(args.limit) || 10, 1), 50);
+      const matches = query
+        ? catalog.filter(
+            (item) =>
+              String(item.name || "").toLowerCase().includes(query) ||
+              String(item.farmacia || "").toLowerCase().includes(query)
+          )
+        : catalog;
+      return {
+        totalCatalog: catalog.length,
+        matchedCount: matches.length,
+        items: matches.slice(0, limit),
+      };
+    }
+
+    case "prepare_barcode_batch": {
+      const codes = Array.isArray(args.codes)
+        ? args.codes.map((c) => String(c).trim()).filter(Boolean)
+        : [];
+      if (codes.length === 0) {
+        return { error: "Debes proporcionar al menos un código." };
+      }
+      if (codes.length > 1000) {
+        return { error: "El límite máximo es de 1000 códigos por lote." };
+      }
+      return {
+        format: "CODE128",
+        count: codes.length,
+        codesPreview: codes.slice(0, 20),
+        route: "/profile",
+        note: "Los archivos GIF en ZIP se generan en la vista /profile con estos códigos.",
+      };
+    }
+
+    case "convert_tabular_data": {
+      const { inputData, inputFormat, outputFormat } = args;
+      if (!inputData) return { error: "inputData es requerido." };
+
+      let rows = [];
+      if (inputFormat === "json") {
+        const parsed = JSON.parse(inputData);
+        rows = Array.isArray(parsed) ? parsed : [parsed];
+      } else {
+        const delimiter = inputFormat === "tsv" ? "\t" : ",";
+        const wb = XLSX.read(inputData, { type: "string", FS: delimiter });
+        const firstSheet = wb.Sheets[wb.SheetNames[0]];
+        rows = XLSX.utils.sheet_to_json(firstSheet);
+      }
+
+      if (outputFormat === "json") {
+        return { rowCount: rows.length, output: JSON.stringify(rows, null, 2) };
+      }
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const fsSep = outputFormat === "tsv" ? "\t" : ",";
+      const output = XLSX.utils.sheet_to_csv(ws, { FS: fsSep });
+      return { rowCount: rows.length, output };
+    }
+
+    default:
+      return { error: `Herramienta desconocida: ${name}` };
+  }
+}
+
+module.exports = {
+  TOOL_DEFINITIONS,
+  getOpenAITools,
+  executeTool,
+};

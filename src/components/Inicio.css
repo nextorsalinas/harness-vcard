@@ -1,0 +1,75 @@
+/* Inicio.css */
+:root {
+  --primary: #2563eb;
+  --card-foreground: #1f2937;
+  --muted-foreground: #6b7280;
+}
+
+.inicio-container {
+    text-align: center;
+    font-family: Arial, sans-serif;
+    padding: 20px;
+  }
+  
+  h2 {
+    color: #666;
+  }
+  
+  .guides {
+    display: flex;
+    justify-content: space-around;
+    flex-wrap: wrap;
+  }
+  
+  .guide-card {
+    background: #fff;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    width: 200px;
+    padding: 20px;
+    margin: 10px;
+    text-align: center;
+    color: inherit;
+    text-decoration: none;
+    box-shadow: 0px 4px 8px rgba(0, 0, 0, 0.1);
+    transition: box-shadow 0.3s;
+  }
+  
+  .guide-card:hover {
+    box-shadow: 0px 6px 12px rgba(0, 0, 0, 0.2);
+  }
+  
+  .guide-info h3 {
+    font-size: 1.1em;
+    color: #333;
+  }
+  
+  .guide-info p {
+    font-size: 0.9em;
+    color: #777;
+  }
+  
+  .progress-circle {
+    margin-top: 15px;
+    width: 80px;
+    height: 40px;
+    border-radius: 50% 50% 0 0;
+    border: solid 10px transparent;
+    border-bottom: none;
+  }
+  
+  .blue {
+    border-color: #4fc3f7;
+  }
+  
+  .orange {
+    border-color: #ffa726;
+  }
+  
+  .grey {
+    border-color: #e0e0e0;
+  }
+  
+  .green {
+    border-color: #66bb6a;
+  }

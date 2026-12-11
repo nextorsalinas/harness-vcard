@@ -1,0 +1,158 @@
+{
+    "doctors": [
+      {
+        "id_party": 1323,
+        "nombre": "LUIS",
+        "paterno": "FERBEYRE",
+        "materno": "BINELFA",
+        "especialidad": "ONCOLOGIA",
+        "cedula": 4736049,
+        "ruta": "11040309"
+      },
+      {
+        "id_party": 1331,
+        "nombre": "OSCAR MISAEL",
+        "paterno": "ORTIZ",
+        "materno": "LANDAVERDE",
+        "especialidad": "PSIQUIATRIA",
+        "cedula": 3578187,
+        "ruta": "32020702"
+      },
+      {
+        "id_party": 1333,
+        "nombre": "OSCAR MISAEL",
+        "paterno": "ORTIZ",
+        "materno": "LANDAVERDE",
+        "especialidad": "PSIQUIATRIA",
+        "cedula": 3578187,
+        "ruta": "32020702"
+      },
+      {
+        "id_party": 1334,
+        "nombre": "OSCAR MISAEL",
+        "paterno": "ORTIZ",
+        "materno": "LANDAVERDE",
+        "especialidad": "PSIQUIATRIA",
+        "cedula": 3578187,
+        "ruta": "32020702"
+      },
+      {
+        "id_party": 1347,
+        "nombre": "KARLA MARGOT",
+        "paterno": "KANCHEFF",
+        "materno": "CARRALES",
+        "especialidad": "MEDICINA INT",
+        "cedula": 3324023,
+        "ruta": "11030309"
+      },
+      {
+        "id_party": 1347,
+        "nombre": "KARLA MARGOT",
+        "paterno": "KANCHEFF",
+        "materno": "CARRALES",
+        "especialidad": "MEDICINA INT",
+        "cedula": 3324023,
+        "ruta": "11030310"
+      },
+      {
+        "id_party": 1413,
+        "nombre": "MIGUEL",
+        "paterno": "LAZARO",
+        "materno": "LEON",
+        "especialidad": "ONCOLOGIA",
+        "cedula": 1109616,
+        "ruta": "R31010102"
+      },
+       {
+        "id_party": 1413,
+        "nombre": "MIGUEL",
+        "paterno": "LAZARO",
+        "materno": "LEON",
+        "especialidad": "ONCOLOGIA",
+        "cedula": 1109616,
+        "ruta": "R50010102"
+      },
+       {
+        "id_party": 1413,
+        "nombre": "MIGUEL",
+        "paterno": "LAZARO",
+        "materno": "LEON",
+        "especialidad": "ONCOLOGIA",
+        "cedula": 2209616,
+        "ruta": "R31010102"
+      },
+      {
+        "id_party": 1417,
+        "nombre": "DANIEL",
+        "paterno": "LOPEZ",
+        "materno": "HERNANDEZ",
+        "especialidad": "ONCOLOGIA",
+        "cedula": 827277,
+        "ruta": "R31010104"
+      },
+      {
+        "id_party": 1420,
+        "nombre": "VICTOR MANUEL",
+        "paterno": "MARROQUIN",
+        "materno": "TORRES",
+        "especialidad": "ONCOLOGIA",
+        "cedula": 742707,
+        "ruta": "R31010408"
+      },
+      {
+        "id_party": 1433,
+        "nombre": "ERICK",
+        "paterno": "NAJERA",
+        "materno": "GARCIA",
+        "especialidad": "CARDIOLOGIA",
+        "cedula": 300629,
+        "ruta": "R23020103"
+      },
+      {
+        "id_party": 1439,
+        "nombre": "MARCO ANTONI",
+        "paterno": "OLIVARES",
+        "materno": "ORTEGA",
+        "especialidad": "ONCOLOGIA",
+        "cedula": 1055111,
+        "ruta": "R31010201"
+      },
+      {
+        "id_party": 1471,
+        "nombre": "JUAN ALEJANDR",
+        "paterno": "SILVA",
+        "materno": "---",
+        "especialidad": "MEDICINA GEI",
+        "cedula": 647471,
+        "ruta": "R44010509"
+      },
+      {
+        "id_party": 1485,
+        "nombre": "ALBERTO",
+        "paterno": "VILLALOBOS",
+        "materno": "PRIETO",
+        "especialidad": "MEDICINA INT",
+        "cedula": 1196420,
+        "ruta": "R31030105"
+      },
+      {
+        "id_party": 1491,
+        "nombre": "JUAN WOLFGAN",
+        "paterno": "ZINSER",
+        "materno": "SIERRA",
+        "especialidad": "ONCOLOGIA",
+        "cedula": 3279446,
+        "ruta": "R31030107"
+      },
+      {
+        "id_party": 1513,
+        "nombre": "LUIS HECTOR",
+        "paterno": "BAYARDO",
+        "materno": "LOPEZ",
+        "especialidad": "ONCOLOGIA",
+        "cedula": 2252886,
+        "ruta": "R31040109"
+      }
+    ]
+  }
+  

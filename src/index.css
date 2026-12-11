@@ -1,0 +1,13 @@
+@import 'tailwindcss/base';         /* Para estilos base de Tailwind */
+@import 'tailwindcss/components';   /* Para estilos de componentes */
+@import 'tailwindcss/utilities';    /* Para utilidades de Tailwind */
+/* index.css o archivo global de estilos */
+@import 'slick-carousel/slick/slick.css';
+@import 'slick-carousel/slick/slick-theme.css';
+
+:root {
+  --primary: #2563eb;
+  --card-foreground: #1f2937;
+  --muted-foreground: #6b7280;
+  --card-background: #ffffff;
+}
