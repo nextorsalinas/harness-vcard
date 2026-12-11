@@ -99,12 +99,12 @@ const AiHarness = () => {
     <div className="bg-[#121214] text-[#F4F4F5] rounded-2xl border border-[#27272A] shadow-xl min-h-[560px] flex flex-col justify-between p-5 md:p-8">
       {/* Encabezado estilo Devin */}
       <div className="max-w-3xl w-full mx-auto flex flex-col flex-1">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between mb-4">
           <div className="flex items-center">
             <img
               src="/isotipo.jpeg"
               alt="Arnes"
-              className="h-10 w-auto object-contain rounded-lg"
+              className="h-32 w-auto object-contain rounded-lg"
             />
           </div>
 
