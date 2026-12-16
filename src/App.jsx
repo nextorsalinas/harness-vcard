@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Route, Routes, useLocation } from 'react-router-dom';
 import Dashboard from './components/Dashboard';
 import Cheques from './components/Cheques';
@@ -10,8 +10,9 @@ import FileConverter from './components/FileConverter';
 import AiHarness from './components/AiHarness';
 import RagStudio from './components/RagStudio';
 import RagEmbedChat from './components/RagEmbedChat';
+import Login from './components/Login';
 
-const MainLayout = () => {
+const MainLayout = ({ onLogout }) => {
   const location = useLocation();
   const isAgentHome = location.pathname === '/' || location.pathname === '/harness';
   const isCheques = location.pathname === '/cheques';
@@ -19,7 +20,7 @@ const MainLayout = () => {
   return (
     <div className="flex h-screen bg-[#121214] overflow-hidden">
       <aside className="w-14 md:w-16 border-r border-[#232326] bg-[#141416] shrink-0 overflow-y-auto">
-        <Inicio />
+        <Inicio onLogout={onLogout} />
       </aside>
 
       <main
@@ -47,12 +48,58 @@ const MainLayout = () => {
   );
 };
 
+const ProtectedApp = () => {
+  const [authState, setAuthState] = useState('checking'); // 'checking' | 'authenticated' | 'unauthenticated'
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth')
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        setAuthState(data.authenticated ? 'authenticated' : 'unauthenticated');
+      })
+      .catch(() => {
+        if (active) setAuthState('unauthenticated');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth', { method: 'DELETE' });
+    } finally {
+      setAuthState('unauthenticated');
+    }
+  };
+
+  if (authState === 'checking') {
+    return (
+      <div className="h-screen w-full bg-[#121214] flex items-center justify-center">
+        <img
+          src="/arnes-isotipo-white.png"
+          alt="Arnes"
+          className="h-8 w-auto object-contain animate-pulse"
+        />
+      </div>
+    );
+  }
+
+  if (authState === 'unauthenticated') {
+    return <Login onSuccess={() => setAuthState('authenticated')} />;
+  }
+
+  return <MainLayout onLogout={handleLogout} />;
+};
+
 const App = () => {
   return (
     <Router>
       <Routes>
         <Route path="/embed/:agentId" element={<RagEmbedChat />} />
-        <Route path="/*" element={<MainLayout />} />
+        <Route path="/*" element={<ProtectedApp />} />
       </Routes>
     </Router>
   );

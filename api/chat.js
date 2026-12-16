@@ -1,4 +1,5 @@
 const { getOpenAITools, executeTool } = require("./tools");
+const { verifyAuth } = require("./_auth");
 
 const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
 
@@ -24,6 +25,10 @@ module.exports = async function handler(req, res) {
 
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
+  }
+
+  if (!verifyAuth(req)) {
+    return res.status(401).json({ error: "No autorizado. Inicia sesión." });
   }
 
   const { messages = [], apiKey: clientApiKey, model = "deepseek-chat" } = req.body || {};

@@ -9,6 +9,7 @@ import {
   Bot,
   ScanBarcode,
   BadgeCheck,
+  LogOut,
 } from 'lucide-react';
 
 const RAIL_ITEMS = [
@@ -22,14 +23,15 @@ const RAIL_ITEMS = [
   { to: '/fileconverter', icon: FileUp, title: 'Convertidor de archivos' },
 ];
 
-const Inicio = () => {
+const Inicio = ({ onLogout }) => {
   const location = useLocation();
 
   return (
     <nav
       aria-label="Herramientas Arnes"
-      className="flex flex-col items-center gap-1.5 py-4"
+      className="flex flex-col items-center justify-between h-full py-4"
     >
+      <div className="flex flex-col items-center gap-1.5">
       <Link
         to="/"
         title="Arnes"
@@ -69,6 +71,22 @@ const Inicio = () => {
           </Link>
         );
       })}
+      </div>
+
+      {onLogout && (
+        <button
+          type="button"
+          onClick={onLogout}
+          title="Cerrar sesión"
+          aria-label="Cerrar sesión"
+          className="group relative shrink-0 w-10 h-10 rounded-xl flex items-center justify-center text-[#71717A] hover:text-red-400 hover:bg-[#1C1C1F] transition-colors mt-2"
+        >
+          <LogOut className="w-5 h-5" />
+          <span className="pointer-events-none hidden md:block absolute left-14 z-50 whitespace-nowrap rounded-lg bg-[#27272A] border border-[#3F3F46] px-2.5 py-1 text-xs font-medium text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+            Cerrar sesión
+          </span>
+        </button>
+      )}
     </nav>
   );
 };
