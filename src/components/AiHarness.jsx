@@ -96,16 +96,27 @@ const AiHarness = () => {
   const hasMessages = messages.length > 0;
 
   return (
-    <div className="bg-[#121214] text-[#F4F4F5] rounded-2xl border border-[#27272A] shadow-xl min-h-[560px] flex flex-col justify-between p-5 md:p-8">
-      {/* Encabezado estilo Devin */}
-      <div className="max-w-3xl w-full mx-auto flex flex-col flex-1">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center">
+    <div className="bg-[#121214] text-[#F4F4F5] min-h-full w-full flex flex-col justify-between px-4 py-6 md:px-8">
+      <div
+        className={`max-w-2xl w-full mx-auto flex flex-col flex-1 ${
+          hasMessages ? 'justify-between' : 'justify-center pb-12'
+        }`}
+      >
+        {/* Encabezado estilo Devin */}
+        <div
+          className={`flex items-center justify-between ${
+            hasMessages ? 'mb-4 pb-3 border-b border-[#232326]' : 'mb-5'
+          }`}
+        >
+          <div className="flex items-center gap-3">
             <img
-              src="/isotipo.jpeg"
+              src="/arnes-isotipo-white.png"
               alt="Arnes"
-              className="h-32 w-auto object-contain rounded-lg"
+              className="h-8 w-auto object-contain"
             />
+            <span className="text-2xl font-light tracking-normal text-white">
+              Arnes
+            </span>
           </div>
 
           {hasMessages && (
@@ -152,11 +163,11 @@ const AiHarness = () => {
               >
                 {msg.role === "assistant" ? (
                   <div className="flex items-start gap-2.5 max-w-[92%]">
-                    <div className="w-7 h-7 rounded-full overflow-hidden border border-[#2E2E32] shrink-0 mt-0.5 bg-[#121214]">
+                    <div className="w-7 h-7 rounded-full overflow-hidden border border-[#2E2E32] shrink-0 mt-0.5 bg-[#1C1C1F] flex items-center justify-center p-1">
                       <img
-                        src="/isotipo.jpeg"
+                        src="/arnes-isotipo-white.png"
                         alt="Arnes"
-                        className="w-full h-full object-cover object-[32%_50%] scale-[2.6]"
+                        className="w-full h-full object-contain"
                       />
                     </div>
                     <div className="rounded-2xl px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap text-[#E4E4E7]">
@@ -230,9 +241,7 @@ const AiHarness = () => {
             )}
             <div ref={messagesEndRef} />
           </div>
-        ) : (
-          <div className="flex-1 flex flex-col justify-center py-4" />
-        )}
+        ) : null}
 
         {/* Caja principal estilo Devin */}
         <form

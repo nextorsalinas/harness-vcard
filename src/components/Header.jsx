@@ -97,12 +97,18 @@ const Header = ({ size = 'md' }) => {
       <header
         className={`bg-white shadow-md flex justify-between items-center p-4 ${getHeaderSize(size)}`}
       >
-        <Link to="/" className="flex items-center space-x-2">
+        <Link
+          to="/"
+          className="flex items-center gap-3 px-2 py-1 transition-transform duration-300 hover:scale-105"
+        >
           <img
-            src="/logo-neolpharma.svg"
-            alt="Logo"
-            className="w-40 h-20 p-2 transition-transform duration-300 hover:scale-110"
+            src="/arnes-isotipo.png"
+            alt="Arnes"
+            className="h-12 w-auto object-contain"
           />
+          <span className="text-2xl font-bold tracking-tight text-[#162030]">
+            Arnes
+          </span>
         </Link>
 
         <div className="flex items-center space-x-4">

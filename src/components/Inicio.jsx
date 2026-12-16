@@ -1,168 +1,75 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Card, CardContent, Typography, Box } from '@mui/material';
-import { QrCode, CreditCard, FileUp, FileText, BarChart, Bot, ChevronDown } from 'lucide-react';
-import AiHarness from './AiHarness';
-import RagStudio from './RagStudio';
-import Settings from './Settings';
-import Dashboard from './Dashboard';
-import Folios from './Folios';
-import Profile from './Profile';
-import Cheques from './Cheques';
-import FileConverter from './FileConverter';
+import {
+  QrCode,
+  CreditCard,
+  FileUp,
+  FileText,
+  BarChart,
+  Bot,
+  ScanBarcode,
+  BadgeCheck,
+} from 'lucide-react';
 
-const TOOL_COMPONENTS = {
-  '/harness': AiHarness,
-  '/rag': RagStudio,
-  '/settings': Settings,
-  '/dashboard': Dashboard,
-  '/folios': Folios,
-  '/profile': Profile,
-  '/cheques': Cheques,
-  '/fileconverter': FileConverter,
-};
+const RAIL_ITEMS = [
+  { to: '/harness', icon: Bot, title: 'Asistente' },
+  { to: '/rag', icon: FileText, title: 'Rag Builder' },
+  { to: '/settings', icon: BadgeCheck, title: 'Tarjetas de Acceso' },
+  { to: '/dashboard', icon: QrCode, title: 'QR Tarjetas' },
+  { to: '/folios', icon: BarChart, title: 'Creador de QR' },
+  { to: '/profile', icon: ScanBarcode, title: 'Códigos de Barra' },
+  { to: '/cheques', icon: CreditCard, title: 'Generador Cheques' },
+  { to: '/fileconverter', icon: FileUp, title: 'Convertidor de archivos' },
+];
 
 const Inicio = () => {
   const location = useLocation();
-  const [mobileOpenRoute, setMobileOpenRoute] = useState(
-    location.pathname !== '/' ? location.pathname : null
-  );
-
-  useEffect(() => {
-    if (location.pathname !== '/') {
-      setMobileOpenRoute(location.pathname);
-    }
-  }, [location.pathname]);
-  const guides = [
-    {
-      to: '/harness',
-      icon: <Bot style={{ color: '#2563EB', fontSize: '40px' }} />,
-      title: 'Asistente',
-      description: 'Pide lo que necesites por chat y lo hago por ti al instante.',
-    },
-    {
-      to: '/rag',
-      icon: <FileText style={{ color: '#059669', fontSize: '40px' }} />,
-      title: 'Vcard Rag Builder',
-      description: 'Sube tus documentos o imágenes, arma tu asistente y compártelo en cualquier web.',
-    },
-    {
-      to: '/settings',
-      icon: <FileText style={{ color: '#FF9800', fontSize: '40px' }} />,
-      title: 'Tarjetas de Acceso',
-      description: 'Genera las tarjetas QR para acceso a la plataforma.',
-    },
-    {
-      to: '/dashboard',
-      icon: <QrCode style={{ color: '#2196F3', fontSize: '40px' }} />,
-      title: 'QR para Vcards',
-      description:
-        'Crea el codigo QR para la Vcard .',
-    },
-     {
-      to: '/folios',
-      icon: <BarChart style={{ color: '#9C27B0', fontSize: '40px' }} />,
-      title: 'Creador de QR',
-      description:
-        'Herramienta diseñada para crear qrs.',
-    },
-   
-    {
-      to: '/profile',
-      icon: <QrCode style={{ color: '#2196F3', fontSize: '40px' }} />,
-      title: 'Códigos de Barra',
-      description:
-        'Generar códigos de barras en 2D de forma rápida en formato GIF.',
-    },
-      {
-      to: '/cheques',
-      icon: <CreditCard style={{ color: '#4CAF50', fontSize: '40px' }} />,
-      title: ' Generador Cheques',
-      description: 'Genera cheques de forma manual',
-    },
-     {
-      to: '/fileconverter',
-      icon: <FileUp style={{ color: '#4CAF50', fontSize: '40px' }} />,
-      title: ' Convertidor de archivos',
-      description: 'convierte archivos csv,xls,json',
-    },
-  ];
 
   return (
-    <Box p={2}>
-      <Typography variant="h5" align="center" fontWeight="bold" gutterBottom>
-        Arnes Vcard
-      </Typography>
-      <Box
-        display="flex"
-        flexDirection="column"
-        gap={2}
+    <nav
+      aria-label="Herramientas Arnes"
+      className="flex flex-col items-center gap-1.5 py-4"
+    >
+      <Link
+        to="/"
+        title="Arnes"
+        className="shrink-0 w-10 h-10 rounded-xl flex items-center justify-center hover:bg-[#27272A] transition-colors mb-2"
       >
-        {guides.map((guide, index) => {
-          const isActive =
-            location.pathname === guide.to ||
-            (location.pathname === '/' && guide.to === '/harness');
-          const isMobileExpanded = mobileOpenRoute === guide.to;
-          const ToolComponent = TOOL_COMPONENTS[guide.to];
+        <img
+          src="/arnes-isotipo-white.png"
+          alt="Arnes"
+          className="w-6 h-6 object-contain"
+        />
+      </Link>
 
-          return (
-            <div key={index}>
-              <Card
-                component={Link}
-                to={guide.to}
-                onClick={(e) => {
-                  if (window.innerWidth < 768) {
-                    e.preventDefault();
-                    setMobileOpenRoute((prev) =>
-                      prev === guide.to ? null : guide.to
-                    );
-                  }
-                }}
-                sx={{
-                  textDecoration: 'none',
-                  display: 'flex',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  padding: 1.5,
-                  backgroundColor: isActive || isMobileExpanded ? '#EFF6FF' : '#fff',
-                  border:
-                    isActive || isMobileExpanded
-                      ? '2px solid #2563EB'
-                      : '1px solid #E5E7EB',
-                  boxShadow: isActive || isMobileExpanded ? 4 : 1,
-                  '&:hover': {
-                    transform: 'scale(1.02)',
-                    transition: 'transform 0.2s ease-in-out',
-                    boxShadow: 4,
-                  },
-                }}
-              >
-                <Box pr={1.5}>{guide.icon}</Box>
-                <CardContent sx={{ padding: '4px 8px !important', flex: 1 }}>
-                  <Typography variant="subtitle1" fontWeight="600" lineHeight={1.2}>
-                    {guide.title}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
-                    {guide.description}
-                  </Typography>
-                </CardContent>
-                <ChevronDown
-                  className={`w-5 h-5 text-gray-500 md:hidden transition-transform duration-200 ${
-                    isMobileExpanded ? 'rotate-180 text-blue-600' : ''
-                  }`}
-                />
-              </Card>
+      <div className="w-7 h-px bg-[#27272A] mb-2" />
 
-              {isMobileExpanded && ToolComponent && (
-                <div className="md:hidden mt-2 p-3 bg-gray-50 border border-blue-200 rounded-xl overflow-x-auto">
-                  <ToolComponent />
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </Box>
-    </Box>
+      {RAIL_ITEMS.map((item) => {
+        const Icon = item.icon;
+        const isActive =
+          location.pathname === item.to ||
+          (location.pathname === '/' && item.to === '/harness');
+
+        return (
+          <Link
+            key={item.to}
+            to={item.to}
+            title={item.title}
+            aria-label={item.title}
+            className={`group relative shrink-0 w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${
+              isActive
+                ? 'bg-[#27272A] text-white'
+                : 'text-[#71717A] hover:text-[#E4E4E7] hover:bg-[#1C1C1F]'
+            }`}
+          >
+            <Icon className="w-5 h-5" />
+            <span className="pointer-events-none hidden md:block absolute left-14 z-50 whitespace-nowrap rounded-lg bg-[#27272A] border border-[#3F3F46] px-2.5 py-1 text-xs font-medium text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+              {item.title}
+            </span>
+          </Link>
+        );
+      })}
+    </nav>
   );
 };
 
