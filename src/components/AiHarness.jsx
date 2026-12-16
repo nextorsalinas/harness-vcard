@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
+import QRCode from "qrcode";
+import baseImage from "../assets/base.png";
 import {
   Plus,
   SlidersHorizontal,
@@ -11,6 +13,94 @@ import {
   PanelLeft,
   Clock,
 } from "lucide-react";
+
+const AccessCardArtifact = ({ artifact }) => {
+  const [cardUrl, setCardUrl] = useState(artifact.imageDataUrl || "");
+
+  useEffect(() => {
+    const data = artifact.cardData;
+    if (!data?.url) return;
+
+    let cancelled = false;
+    const renderCard = async () => {
+      try {
+        const qrSize = 480;
+        const qrCanvas = document.createElement("canvas");
+        await QRCode.toCanvas(qrCanvas, data.url, { width: qrSize });
+
+        const baseImg = new Image();
+        baseImg.src = baseImage;
+        await new Promise((resolve, reject) => {
+          baseImg.onload = resolve;
+          baseImg.onerror = reject;
+        });
+
+        const canvas = document.createElement("canvas");
+        canvas.width = baseImg.width;
+        canvas.height = baseImg.height;
+        const ctx = canvas.getContext("2d");
+
+        ctx.drawImage(baseImg, 0, 0);
+        ctx.drawImage(qrCanvas, 65, 186, qrSize, qrSize);
+
+        if (data.doctorName) {
+          ctx.font = "bold 40px Poppins, Inter, sans-serif";
+          ctx.fillStyle = "#000000";
+          ctx.textAlign = "center";
+          ctx.fillText(data.doctorName, canvas.width / 2, 186 + qrSize + 80);
+        }
+
+        if (data.password) {
+          ctx.font = "bold 30px Poppins, Inter, sans-serif";
+          ctx.fillStyle = "#FF0000";
+          ctx.textAlign = "center";
+          ctx.fillText(data.password, canvas.width / 2, 186 + qrSize + 150);
+        }
+
+        if (!cancelled) {
+          setCardUrl(canvas.toDataURL("image/png"));
+        }
+      } catch {
+        // Fallback to plain QR if canvas fails
+      }
+    };
+
+    renderCard();
+    return () => {
+      cancelled = true;
+    };
+  }, [artifact]);
+
+  return (
+    <div className="bg-[#1C1C1F] border border-[#2E2E32] rounded-xl p-3 flex flex-col items-center gap-2">
+      <div className="text-xs font-medium text-white text-center">
+        {artifact.title}
+      </div>
+      {cardUrl && (
+        <img
+          src={cardUrl}
+          alt={artifact.title}
+          className="w-44 h-auto object-contain bg-white rounded-lg p-1"
+        />
+      )}
+      {artifact.subtitle && (
+        <div className="text-[11px] text-[#A1A1AA] break-all text-center">
+          {artifact.subtitle}
+        </div>
+      )}
+      {cardUrl && (
+        <a
+          href={cardUrl}
+          download={artifact.filename || "tarjeta_acceso.png"}
+          className="inline-flex items-center gap-1.5 text-xs bg-white text-[#121214] font-medium px-3 py-1.5 rounded-lg hover:bg-[#E4E4E7] transition-colors"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Descargar Tarjeta
+        </a>
+      )}
+    </div>
+  );
+};
 
 const STORAGE_KEY = "arnes_conversations_v1";
 const ACTIVE_KEY = "arnes_active_conversation_v1";
@@ -389,38 +479,42 @@ const AiHarness = () => {
 
                   {msg.artifacts && msg.artifacts.length > 0 && (
                     <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-md">
-                      {msg.artifacts.map((art, i) => (
-                        <div
-                          key={i}
-                          className="bg-[#1C1C1F] border border-[#2E2E32] rounded-xl p-3 flex flex-col items-center gap-2"
-                        >
-                          <div className="text-xs font-medium text-white text-center">
-                            {art.title}
-                          </div>
-                          {art.imageDataUrl && (
-                            <img
-                              src={art.imageDataUrl}
-                              alt={art.title}
-                              className="w-36 h-36 object-contain bg-white rounded-lg p-1"
-                            />
-                          )}
-                          {art.subtitle && (
-                            <div className="text-[11px] text-[#A1A1AA] break-all text-center">
-                              {art.subtitle}
+                      {msg.artifacts.map((art, i) =>
+                        art.type === "access_card" && art.cardData ? (
+                          <AccessCardArtifact key={i} artifact={art} />
+                        ) : (
+                          <div
+                            key={i}
+                            className="bg-[#1C1C1F] border border-[#2E2E32] rounded-xl p-3 flex flex-col items-center gap-2"
+                          >
+                            <div className="text-xs font-medium text-white text-center">
+                              {art.title}
                             </div>
-                          )}
-                          {art.imageDataUrl && (
-                            <a
-                              href={art.imageDataUrl}
-                              download={art.filename || "qr.png"}
-                              className="inline-flex items-center gap-1.5 text-xs bg-white text-[#121214] font-medium px-3 py-1.5 rounded-lg hover:bg-[#E4E4E7] transition-colors"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              Descargar PNG
-                            </a>
-                          )}
-                        </div>
-                      ))}
+                            {art.imageDataUrl && (
+                              <img
+                                src={art.imageDataUrl}
+                                alt={art.title}
+                                className="w-36 h-36 object-contain bg-white rounded-lg p-1"
+                              />
+                            )}
+                            {art.subtitle && (
+                              <div className="text-[11px] text-[#A1A1AA] break-all text-center">
+                                {art.subtitle}
+                              </div>
+                            )}
+                            {art.imageDataUrl && (
+                              <a
+                                href={art.imageDataUrl}
+                                download={art.filename || "qr.png"}
+                                className="inline-flex items-center gap-1.5 text-xs bg-white text-[#121214] font-medium px-3 py-1.5 rounded-lg hover:bg-[#E4E4E7] transition-colors"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                Descargar PNG
+                              </a>
+                            )}
+                          </div>
+                        )
+                      )}
                     </div>
                   )}
                 </div>

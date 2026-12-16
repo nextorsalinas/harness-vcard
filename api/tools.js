@@ -55,7 +55,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "generate_access_card",
     description:
-      "Genera los datos y el código QR de una tarjeta de acceso a doctorcercademi.com.mx usando el clientId.",
+      "Genera la Tarjeta de Acceso completa (imagen con plantilla oficial, QR de doctorcercademi.com.mx, nombre del doctor y password) usando el clientId. Úsala siempre que pidan tarjeta de acceso.",
     inputSchema: {
       type: "object",
       properties: {
@@ -231,11 +231,17 @@ async function executeTool(name, args = {}) {
         url,
         qrDataUrl,
         artifact: {
-          type: "qr",
+          type: "access_card",
           title: `Tarjeta de Acceso - ${args.doctorName || clientId}`,
           subtitle: url,
           imageDataUrl: qrDataUrl,
-          filename: `tarjeta-${clientId}.png`,
+          filename: `tarjeta_acceso_${clientId}.png`,
+          cardData: {
+            clientId,
+            url,
+            doctorName: args.doctorName || "",
+            password: args.password || "",
+          },
         },
       };
     }
