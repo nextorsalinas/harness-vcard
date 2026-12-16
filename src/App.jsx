@@ -14,6 +14,7 @@ import RagEmbedChat from './components/RagEmbedChat';
 const MainLayout = () => {
   const location = useLocation();
   const isAgentHome = location.pathname === '/' || location.pathname === '/harness';
+  const isCheques = location.pathname === '/cheques';
 
   return (
     <div className="flex h-screen bg-[#121214] overflow-hidden">
@@ -23,7 +24,11 @@ const MainLayout = () => {
 
       <main
         className={`flex-1 overflow-y-auto ${
-          isAgentHome ? 'bg-[#121214] p-0' : 'bg-gray-50 p-4 md:p-6'
+          isAgentHome
+            ? 'bg-[#121214] p-0'
+            : isCheques
+            ? 'bg-[#121214] p-4 md:p-6'
+            : 'bg-gray-50 p-4 md:p-6'
         }`}
       >
         <Routes>
