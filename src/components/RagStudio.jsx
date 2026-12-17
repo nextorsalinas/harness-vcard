@@ -12,6 +12,8 @@ import {
   Copy,
   Send,
   ExternalLink,
+  PanelRight,
+  RefreshCw,
   X,
 } from "lucide-react";
 import { extractPagesFromFile } from "../utils/ragFileExtractor";
@@ -38,6 +40,8 @@ const RagStudio = () => {
   const [chatMessages, setChatMessages] = useState([]);
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
+  const [showSplitEmbed, setShowSplitEmbed] = useState(false);
+  const [embedRefreshKey, setEmbedRefreshKey] = useState(0);
 
   const loadAgents = async (selectFirst = false) => {
     try {
@@ -132,6 +136,7 @@ const RagStudio = () => {
     const data = await res.json();
     if (res.ok) {
       setStatusMsg("Configuración guardada.");
+      setEmbedRefreshKey((k) => k + 1);
       loadAgents(false);
     } else {
       setStatusMsg(data.error || "Error al guardar.");
@@ -261,7 +266,11 @@ const RagStudio = () => {
   ];
 
   return (
-    <div className="max-w-7xl mx-auto space-y-5 text-[#F4F4F5]">
+    <div
+      className={`${
+        showSplitEmbed && selectedId ? "max-w-[1600px]" : "max-w-7xl"
+      } mx-auto space-y-5 text-[#F4F4F5]`}
+    >
       {/* Header */}
       <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[#141416] border border-[#232326] rounded-xl px-5 py-4">
         <div className="flex items-center gap-3">
@@ -278,24 +287,56 @@ const RagStudio = () => {
           </div>
         </div>
 
-        {statusMsg && (
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#1C1C1F] border border-[#3F3F46] text-xs text-[#E4E4E7]">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
-            <span>{statusMsg}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {statusMsg && (
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#1C1C1F] border border-[#3F3F46] text-xs text-[#E4E4E7]">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+              <span>{statusMsg}</span>
+              <button
+                type="button"
+                onClick={() => setStatusMsg("")}
+                className="text-[#A1A1AA] hover:text-[#F4F4F5] transition-colors"
+                aria-label="Cerrar mensaje"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {selectedId && (
             <button
               type="button"
-              onClick={() => setStatusMsg("")}
-              className="text-[#A1A1AA] hover:text-[#F4F4F5] transition-colors"
-              aria-label="Cerrar mensaje"
+              onClick={() => setShowSplitEmbed((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                showSplitEmbed
+                  ? "bg-blue-600 border-blue-500 text-white"
+                  : "bg-[#1C1C1F] border-[#2E2E32] text-[#E4E4E7] hover:bg-[#232326]"
+              }`}
             >
-              <X className="w-3.5 h-3.5" />
+              <PanelRight className="w-3.5 h-3.5" />
+              <span>
+                {showSplitEmbed
+                  ? "Cerrar vista dividida"
+                  : "Vista embebida dividida"}
+              </span>
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </header>
 
+      <div
+        className={
+          showSplitEmbed && selectedId
+            ? "grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch"
+            : ""
+        }
+      >
       {/* Main Workspace */}
-      <div className="bg-[#141416] border border-[#232326] rounded-xl overflow-hidden flex flex-col lg:flex-row min-h-[640px]">
+      <div
+        className={`${
+          showSplitEmbed && selectedId ? "xl:col-span-7 " : ""
+        }bg-[#141416] border border-[#232326] rounded-xl overflow-hidden flex flex-col lg:flex-row min-h-[640px]`}
+      >
         {/* Agents Sidebar */}
         <aside className="w-full lg:w-72 shrink-0 bg-[#141416] border-b lg:border-b-0 lg:border-r border-[#232326] p-4 flex flex-col gap-4">
           <div className="flex items-center justify-between">
@@ -716,15 +757,22 @@ const RagStudio = () => {
                           script o iframe.
                         </p>
                       </div>
-                      <a
-                        href={`/embed/${selectedId}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1C1C1F] border border-[#2E2E32] text-xs font-medium text-[#E4E4E7] hover:bg-[#232326] transition-colors"
+                      <button
+                        type="button"
+                        onClick={() => setShowSplitEmbed((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                          showSplitEmbed
+                            ? "bg-blue-600 border-blue-500 text-white"
+                            : "bg-[#1C1C1F] border-[#2E2E32] text-[#E4E4E7] hover:bg-[#232326]"
+                        }`}
                       >
-                        <span>Abrir vista embebida</span>
-                        <ExternalLink className="w-3.5 h-3.5 text-[#A1A1AA]" />
-                      </a>
+                        <PanelRight className="w-3.5 h-3.5" />
+                        <span>
+                          {showSplitEmbed
+                            ? "Cerrar vista dividida"
+                            : "Abrir vista embebida"}
+                        </span>
+                      </button>
                     </div>
 
                     <div className="space-y-2">
@@ -778,6 +826,59 @@ const RagStudio = () => {
             </div>
           )}
         </section>
+      </div>
+
+      {/* Nueva pantalla dividida: Vista Embebida */}
+      {showSplitEmbed && selectedId && (
+        <aside className="xl:col-span-5 bg-[#141416] border border-[#232326] rounded-xl overflow-hidden flex flex-col min-h-[640px]">
+          <div className="px-4 py-3 border-b border-[#232326] bg-[#141416] flex items-center justify-between gap-2">
+            <div className="min-w-0 flex items-center gap-2">
+              <PanelRight className="w-4 h-4 text-blue-400 shrink-0" />
+              <span className="text-xs font-semibold text-[#F4F4F5] shrink-0">
+                Vista Embebida
+              </span>
+              <span className="text-[11px] font-mono text-[#71717A] bg-[#1C1C1F] border border-[#2E2E32] px-2 py-0.5 rounded truncate">
+                /embed/{selectedId}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setEmbedRefreshKey((k) => k + 1)}
+                className="p-1.5 rounded-lg bg-[#1C1C1F] border border-[#2E2E32] text-[#A1A1AA] hover:text-white transition-colors"
+                title="Recargar vista embebida"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+              <a
+                href={`/embed/${selectedId}`}
+                target="_blank"
+                rel="noreferrer"
+                className="p-1.5 rounded-lg bg-[#1C1C1F] border border-[#2E2E32] text-[#A1A1AA] hover:text-white transition-colors"
+                title="Abrir en pestaña externa"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setShowSplitEmbed(false)}
+                className="p-1.5 rounded-lg bg-[#1C1C1F] border border-[#2E2E32] text-[#A1A1AA] hover:text-white transition-colors"
+                title="Cerrar pantalla dividida"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <iframe
+            key={`${selectedId}-${embedRefreshKey}`}
+            src={`/embed/${selectedId}`}
+            title="Vista embebida del agente RAG"
+            className="w-full flex-1 min-h-[580px] border-0 bg-white"
+          />
+        </aside>
+      )}
       </div>
     </div>
   );
