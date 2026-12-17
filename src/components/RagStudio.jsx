@@ -315,9 +315,7 @@ const RagStudio = () => {
             >
               <PanelRight className="w-3.5 h-3.5" />
               <span>
-                {showSplitEmbed
-                  ? "Cerrar vista dividida"
-                  : "Vista embebida dividida"}
+                {showSplitEmbed ? "Ocultar agente" : "Mostrar agente"}
               </span>
             </button>
           )}
@@ -768,9 +766,7 @@ const RagStudio = () => {
                       >
                         <PanelRight className="w-3.5 h-3.5" />
                         <span>
-                          {showSplitEmbed
-                            ? "Cerrar vista dividida"
-                            : "Abrir vista embebida"}
+                          {showSplitEmbed ? "Ocultar agente" : "Mostrar agente"}
                         </span>
                       </button>
                     </div>
@@ -835,7 +831,7 @@ const RagStudio = () => {
             <div className="min-w-0 flex items-center gap-2">
               <PanelRight className="w-4 h-4 text-blue-400 shrink-0" />
               <span className="text-xs font-semibold text-[#F4F4F5] shrink-0">
-                Vista Embebida
+                {agentForm.name || "Agente"}
               </span>
               <span className="text-[11px] font-mono text-[#71717A] bg-[#1C1C1F] border border-[#2E2E32] px-2 py-0.5 rounded truncate">
                 /embed/{selectedId}
@@ -873,9 +869,9 @@ const RagStudio = () => {
 
           <iframe
             key={`${selectedId}-${embedRefreshKey}`}
-            src={`/embed/${selectedId}`}
+            src={`/embed/${selectedId}?theme=dark`}
             title="Vista embebida del agente RAG"
-            className="w-full flex-1 min-h-[580px] border-0 bg-white"
+            className="w-full flex-1 min-h-[580px] border-0 bg-[#121214]"
           />
         </aside>
       )}
