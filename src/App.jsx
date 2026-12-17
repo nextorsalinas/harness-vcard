@@ -15,13 +15,6 @@ import Login from './components/Login';
 const MainLayout = ({ onLogout }) => {
   const location = useLocation();
   const isAgentHome = location.pathname === '/' || location.pathname === '/harness';
-  const isDarkPadded =
-    location.pathname === '/cheques' ||
-    location.pathname === '/rag' ||
-    location.pathname === '/dashboard' ||
-    location.pathname === '/vcf' ||
-    location.pathname === '/profile' ||
-    location.pathname === '/folios';
 
   return (
     <div className="flex h-screen bg-[#121214] overflow-hidden">
@@ -30,12 +23,8 @@ const MainLayout = ({ onLogout }) => {
       </aside>
 
       <main
-        className={`flex-1 overflow-y-auto ${
-          isAgentHome
-            ? 'bg-[#121214] p-0'
-            : isDarkPadded
-            ? 'bg-[#121214] p-4 md:p-6'
-            : 'bg-gray-50 p-4 md:p-6'
+        className={`flex-1 overflow-y-auto bg-[#121214] ${
+          isAgentHome ? 'p-0' : 'p-4 md:p-6'
         }`}
       >
         <Routes>
