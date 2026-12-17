@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
 import baseImage from "../assets/base.png";
+import { renderStyledQrDataUrl } from "../utils/styledQr";
 
 const TarjetaAcceso = () => {
     const [clientId, setClientId] = useState('');
@@ -32,7 +32,6 @@ const TarjetaAcceso = () => {
         try {
             const canvas = canvasRef.current;
             const context = canvas.getContext('2d');
-            const qrCodeCanvas = document.createElement('canvas');
 
             // Crear URL a partir del clientId
             const url = `https://doctorcercademi.com.mx/vcard/?view=medvcard&client_id=${clientId}`;
@@ -42,10 +41,15 @@ const TarjetaAcceso = () => {
             setGeneratedDoctorName(qrText);
             setGeneratedPassword(passwordText);
 
-            // Generar QR y dibujarlo en un canvas temporal
-            await QRCode.toCanvas(qrCodeCanvas, url, { width: qrSize });
+            // Generar QR estilizado
+            const styledQrDataUrl = await renderStyledQrDataUrl({
+                data: url,
+                width: qrSize,
+                height: qrSize,
+                margin: 20,
+            });
             const qrImage = new Image();
-            qrImage.src = qrCodeCanvas.toDataURL('image/png');
+            qrImage.src = styledQrDataUrl;
 
             qrImage.onload = () => {
                 context.clearRect(0, 0, canvas.width, canvas.height);

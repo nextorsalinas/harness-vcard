@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
-import QRCode from "qrcode";
 import baseImage from "../assets/base.png";
+import { renderStyledQrDataUrl } from "../utils/styledQr";
 import {
   Plus,
   SlidersHorizontal,
@@ -25,8 +25,18 @@ const AccessCardArtifact = ({ artifact }) => {
     const renderCard = async () => {
       try {
         const qrSize = 480;
-        const qrCanvas = document.createElement("canvas");
-        await QRCode.toCanvas(qrCanvas, data.url, { width: qrSize });
+        const qrDataUrl = await renderStyledQrDataUrl({
+          data: data.url,
+          width: qrSize,
+          height: qrSize,
+          margin: 20,
+        });
+        const qrImg = new Image();
+        qrImg.src = qrDataUrl;
+        await new Promise((resolve, reject) => {
+          qrImg.onload = resolve;
+          qrImg.onerror = reject;
+        });
 
         const baseImg = new Image();
         baseImg.src = baseImage;
@@ -41,7 +51,7 @@ const AccessCardArtifact = ({ artifact }) => {
         const ctx = canvas.getContext("2d");
 
         ctx.drawImage(baseImg, 0, 0);
-        ctx.drawImage(qrCanvas, 65, 186, qrSize, qrSize);
+        ctx.drawImage(qrImg, 65, 186, qrSize, qrSize);
 
         if (data.doctorName) {
           ctx.font = "bold 40px Poppins, Inter, sans-serif";
@@ -96,6 +106,64 @@ const AccessCardArtifact = ({ artifact }) => {
         >
           <Download className="w-3.5 h-3.5" />
           Descargar Tarjeta
+        </a>
+      )}
+    </div>
+  );
+};
+
+const StyledQrArtifact = ({ artifact }) => {
+  const [qrUrl, setQrUrl] = useState(artifact.imageDataUrl || "");
+
+  useEffect(() => {
+    const payload = artifact.qrPayload || artifact.subtitle;
+    if (!payload) return;
+
+    let cancelled = false;
+    renderStyledQrDataUrl({
+      data: payload,
+      width: 320,
+      height: 320,
+      margin: 28,
+      color: artifact.qrColor || "#000000",
+    })
+      .then((url) => {
+        if (!cancelled && url) setQrUrl(url);
+      })
+      .catch(() => {
+        // Keep fallback imageDataUrl
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [artifact]);
+
+  return (
+    <div className="bg-[#1C1C1F] border border-[#2E2E32] rounded-xl p-3 flex flex-col items-center gap-2">
+      <div className="text-xs font-medium text-white text-center">
+        {artifact.title}
+      </div>
+      {qrUrl && (
+        <img
+          src={qrUrl}
+          alt={artifact.title}
+          className="w-40 h-40 object-contain bg-white rounded-lg p-1"
+        />
+      )}
+      {artifact.subtitle && (
+        <div className="text-[11px] text-[#A1A1AA] break-all text-center">
+          {artifact.subtitle}
+        </div>
+      )}
+      {qrUrl && (
+        <a
+          href={qrUrl}
+          download={artifact.filename || "qr.png"}
+          className="inline-flex items-center gap-1.5 text-xs bg-white text-[#121214] font-medium px-3 py-1.5 rounded-lg hover:bg-[#E4E4E7] transition-colors"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Descargar PNG
         </a>
       )}
     </div>
@@ -483,36 +551,7 @@ const AiHarness = () => {
                         art.type === "access_card" && art.cardData ? (
                           <AccessCardArtifact key={i} artifact={art} />
                         ) : (
-                          <div
-                            key={i}
-                            className="bg-[#1C1C1F] border border-[#2E2E32] rounded-xl p-3 flex flex-col items-center gap-2"
-                          >
-                            <div className="text-xs font-medium text-white text-center">
-                              {art.title}
-                            </div>
-                            {art.imageDataUrl && (
-                              <img
-                                src={art.imageDataUrl}
-                                alt={art.title}
-                                className="w-36 h-36 object-contain bg-white rounded-lg p-1"
-                              />
-                            )}
-                            {art.subtitle && (
-                              <div className="text-[11px] text-[#A1A1AA] break-all text-center">
-                                {art.subtitle}
-                              </div>
-                            )}
-                            {art.imageDataUrl && (
-                              <a
-                                href={art.imageDataUrl}
-                                download={art.filename || "qr.png"}
-                                className="inline-flex items-center gap-1.5 text-xs bg-white text-[#121214] font-medium px-3 py-1.5 rounded-lg hover:bg-[#E4E4E7] transition-colors"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                Descargar PNG
-                              </a>
-                            )}
-                          </div>
+                          <StyledQrArtifact key={i} artifact={art} />
                         )
                       )}
                     </div>

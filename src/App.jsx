@@ -15,7 +15,10 @@ import Login from './components/Login';
 const MainLayout = ({ onLogout }) => {
   const location = useLocation();
   const isAgentHome = location.pathname === '/' || location.pathname === '/harness';
-  const isDarkPadded = location.pathname === '/cheques' || location.pathname === '/rag';
+  const isDarkPadded =
+    location.pathname === '/cheques' ||
+    location.pathname === '/rag' ||
+    location.pathname === '/dashboard';
 
   return (
     <div className="flex h-screen bg-[#121214] overflow-hidden">

@@ -1,6 +1,5 @@
-import React, { useState } from "react";
-import { QRCodeCanvas } from "qrcode.react";
-import html2canvas from "html2canvas";
+import React, { useState, useEffect } from "react";
+import { renderStyledQrDataUrl } from "../utils/styledQr";
 
 const Folios = () => {
   // Estados para los diferentes tipos de QR
@@ -26,6 +25,39 @@ const Folios = () => {
   const [generatedQr, setGeneratedQr] = useState(null);
   const [qrColor, setQrColor] = useState("#000000"); // Color por defecto negro
   const [logoImg, setLogoImg] = useState(null); // Logo en base64
+  const [styledQrUrl, setStyledQrUrl] = useState("");
+
+  useEffect(() => {
+    if (!generatedQr?.downloadData) {
+      setStyledQrUrl("");
+      return;
+    }
+
+    let cancelled = false;
+    const centerLogo =
+      logoImg ||
+      (generatedQr.type === "branded-web" ? generatedQr.logoUrl : "") ||
+      "";
+
+    renderStyledQrDataUrl({
+      data: generatedQr.downloadData,
+      width: 300,
+      height: 300,
+      margin: 30,
+      color: qrColor,
+      logo: centerLogo,
+    })
+      .then((url) => {
+        if (!cancelled) setStyledQrUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setStyledQrUrl("");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [generatedQr, qrColor, logoImg]);
 
   const handleWhatsappSubmit = (e) => {
     e.preventDefault();
@@ -82,18 +114,15 @@ END:VCARD`;
   };
 
   const downloadQRCode = () => {
-    if (!generatedQr || !fileName) {
+    if (!styledQrUrl || !fileName) {
       alert("Primero genera un QR y asigna un nombre al archivo");
       return;
     }
 
-    const qrElement = document.getElementById("qr-code");
-    html2canvas(qrElement).then(canvas => {
-      const link = document.createElement("a");
-      link.href = canvas.toDataURL("image/png");
-      link.download = `${fileName}.png`;
-      link.click();
-    });
+    const link = document.createElement("a");
+    link.href = styledQrUrl;
+    link.download = `${fileName}.png`;
+    link.click();
   };
 
   const renderFormByType = () => {
@@ -319,33 +348,12 @@ END:VCARD`;
       {generatedQr && (
         <div className="mt-8 bg-white p-6 rounded shadow-md w-full max-w-sm flex flex-col items-center">
           <h2 className="text-xl font-semibold mb-4">Código QR Generado</h2>
-          <div id="qr-code" className="p-2 bg-white rounded mb-4 relative flex items-center justify-center" style={{width:220, height:220}}>
-            <QRCodeCanvas 
-              value={generatedQr.downloadData} 
-              size={200}
-              level="M"
-              includeMargin={false}
-              renderAs="canvas"
-              fgColor={qrColor}
-              style={{display:'block', margin:'0 auto'}}
-            />
-            {/* Logo superpuesto */}
-            {logoImg && (
+          <div id="qr-code" className="p-2 bg-white rounded mb-4 relative flex items-center justify-center" style={{width:240, height:240}}>
+            {styledQrUrl && (
               <img
-                src={logoImg}
-                alt="logo"
-                style={{
-                  position: 'absolute',
-                  left: '50%',
-                  top: '50%',
-                  transform: 'translate(-50%, -50%)',
-                  width: 60,
-                  height: 60,
-                  borderRadius: 12,
-                  objectFit: 'contain',
-                  boxShadow: '0 0 8px #fff',
-                  background: '#fff'
-                }}
+                src={styledQrUrl}
+                alt="Código QR estilizado"
+                className="w-56 h-56 object-contain"
               />
             )}
           </div>
