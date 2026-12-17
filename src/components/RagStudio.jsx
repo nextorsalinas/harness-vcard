@@ -245,22 +245,17 @@ const RagStudio = () => {
   const tabs = [
     {
       id: "docs",
-      label: `Documentos (${documents.length})`,
+      label: `Carpeta y PDFs (${documents.length})`,
       icon: FolderUp,
     },
     {
-      id: "chat",
-      label: "Probar Chat",
-      icon: MessageSquare,
-    },
-    {
       id: "config",
-      label: "Configuración",
+      label: "Configurar Agente",
       icon: Settings,
     },
     {
       id: "embed",
-      label: "Embeber",
+      label: "Probar & Embebible",
       icon: Code2,
     },
   ];
@@ -545,80 +540,6 @@ const RagStudio = () => {
                 </div>
               )}
 
-              {/* Tab: Probar Chat */}
-              {tab === "chat" && (
-                <div className="bg-[#141416] border border-[#232326] rounded-xl flex flex-col h-[520px] overflow-hidden">
-                  <div className="px-4 py-3 border-b border-[#232326] bg-[#141416] flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-[#F4F4F5]">
-                      <MessageSquare className="w-4 h-4 text-blue-400" />
-                      <span>Prueba en vivo (DeepSeek + RAG)</span>
-                    </div>
-                    <span className="text-[11px] text-[#71717A]">
-                      {documents.length} doc(s) activos
-                    </span>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#121214]">
-                    {chatMessages.map((m, idx) => (
-                      <div
-                        key={idx}
-                        className={`flex flex-col ${
-                          m.role === "user" ? "items-end" : "items-start"
-                        }`}
-                      >
-                        <div
-                          className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
-                            m.role === "user"
-                              ? "bg-blue-600 text-white"
-                              : "bg-[#1C1C1F] border border-[#2E2E32] text-[#E4E4E7]"
-                          }`}
-                        >
-                          {m.content}
-                        </div>
-                        {m.sources && m.sources.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[85%]">
-                            {m.sources.map((s, i) => (
-                              <span
-                                key={i}
-                                className="text-[11px] bg-[#1C1C1F] border border-[#2E2E32] text-[#A1A1AA] px-2 py-0.5 rounded-md"
-                              >
-                                {s.fileName} · p.{s.pageNumber}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                    {chatLoading && (
-                      <div className="text-xs text-[#71717A] animate-pulse">
-                        Consultando RAG...
-                      </div>
-                    )}
-                  </div>
-
-                  <form
-                    onSubmit={handleTestChat}
-                    className="p-3 border-t border-[#232326] bg-[#141416] flex gap-2"
-                  >
-                    <input
-                      type="text"
-                      value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
-                      placeholder="Pregunta sobre tus documentos..."
-                      className="flex-1 px-3.5 py-2 text-sm rounded-lg bg-[#1C1C1F] border border-[#2E2E32] text-[#F4F4F5] placeholder-[#71717A] focus:outline-none focus:border-[#3F3F46]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={chatLoading || !chatInput.trim()}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg disabled:opacity-40 transition-colors flex items-center justify-center"
-                      title="Enviar"
-                    >
-                      <Send className="w-4 h-4" />
-                    </button>
-                  </form>
-                </div>
-              )}
-
               {/* Tab: Configuración */}
               {tab === "config" && (
                 <form
@@ -708,74 +629,149 @@ const RagStudio = () => {
                 </form>
               )}
 
-              {/* Tab: Embeber */}
+              {/* Tab: Probar & Embebible (lado a lado) */}
               {tab === "embed" && (
-                <div className="bg-[#141416] border border-[#232326] rounded-xl p-5 md:p-6 space-y-5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="font-semibold text-sm text-[#F4F4F5]">
-                        Código Embebible
-                      </h3>
-                      <p className="text-xs text-[#71717A] mt-0.5">
-                        Inserta este agente en cualquier sitio web mediante
-                        script o iframe.
-                      </p>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+                  {/* Izquierda: Prueba en vivo */}
+                  <div className="bg-[#141416] border border-[#232326] rounded-xl flex flex-col h-[520px] overflow-hidden">
+                    <div className="px-4 py-3 border-b border-[#232326] bg-[#141416] flex items-center justify-between">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-[#F4F4F5]">
+                        <MessageSquare className="w-4 h-4 text-blue-400" />
+                        <span>Prueba en vivo (DeepSeek + RAG)</span>
+                      </div>
+                      <span className="text-[11px] text-[#71717A]">
+                        {documents.length} doc(s) activos
+                      </span>
                     </div>
-                    <a
-                      href={`/embed/${selectedId}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1C1C1F] border border-[#2E2E32] text-xs font-medium text-[#E4E4E7] hover:bg-[#232326] transition-colors"
+
+                    <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#121214]">
+                      {chatMessages.map((m, idx) => (
+                        <div
+                          key={idx}
+                          className={`flex flex-col ${
+                            m.role === "user" ? "items-end" : "items-start"
+                          }`}
+                        >
+                          <div
+                            className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
+                              m.role === "user"
+                                ? "bg-blue-600 text-white"
+                                : "bg-[#1C1C1F] border border-[#2E2E32] text-[#E4E4E7]"
+                            }`}
+                          >
+                            {m.content}
+                          </div>
+                          {m.sources && m.sources.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[85%]">
+                              {m.sources.map((s, i) => (
+                                <span
+                                  key={i}
+                                  className="text-[11px] bg-[#1C1C1F] border border-[#2E2E32] text-[#A1A1AA] px-2 py-0.5 rounded-md"
+                                >
+                                  {s.fileName} · p.{s.pageNumber}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                      {chatLoading && (
+                        <div className="text-xs text-[#71717A] animate-pulse">
+                          Consultando RAG...
+                        </div>
+                      )}
+                    </div>
+
+                    <form
+                      onSubmit={handleTestChat}
+                      className="p-3 border-t border-[#232326] bg-[#141416] flex gap-2"
                     >
-                      <span>Abrir vista embebida</span>
-                      <ExternalLink className="w-3.5 h-3.5 text-[#A1A1AA]" />
-                    </a>
+                      <input
+                        type="text"
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        placeholder="Pregunta sobre tus PDFs..."
+                        className="flex-1 px-3.5 py-2 text-sm rounded-lg bg-[#1C1C1F] border border-[#2E2E32] text-[#F4F4F5] placeholder-[#71717A] focus:outline-none focus:border-[#3F3F46]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={chatLoading || !chatInput.trim()}
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg disabled:opacity-40 transition-colors flex items-center justify-center"
+                        title="Enviar"
+                      >
+                        <Send className="w-4 h-4" />
+                      </button>
+                    </form>
                   </div>
 
-                  <div className="space-y-2">
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs font-medium text-[#A1A1AA]">
-                        1. Burbuja flotante (&lt;script&gt;)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => copyText("script", scriptSnippet)}
-                        className="text-xs text-blue-400 hover:text-blue-300 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#1C1C1F] border border-[#2E2E32] transition-colors"
+                  {/* Derecha: Código Embebible */}
+                  <div className="bg-[#141416] border border-[#232326] rounded-xl p-5 space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-semibold text-sm text-[#F4F4F5]">
+                          Código Embebible
+                        </h3>
+                        <p className="text-xs text-[#71717A] mt-0.5">
+                          Inserta este agente en cualquier sitio web mediante
+                          script o iframe.
+                        </p>
+                      </div>
+                      <a
+                        href={`/embed/${selectedId}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1C1C1F] border border-[#2E2E32] text-xs font-medium text-[#E4E4E7] hover:bg-[#232326] transition-colors"
                       >
-                        {copiedKey === "script" ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                        {copiedKey === "script" ? "Copiado" : "Copiar"}
-                      </button>
+                        <span>Abrir vista embebida</span>
+                        <ExternalLink className="w-3.5 h-3.5 text-[#A1A1AA]" />
+                      </a>
                     </div>
-                    <pre className="bg-[#121214] border border-[#232326] text-[#E4E4E7] p-3.5 rounded-lg text-xs font-mono overflow-x-auto">
-                      {scriptSnippet}
-                    </pre>
-                  </div>
 
-                  <div className="space-y-2">
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs font-medium text-[#A1A1AA]">
-                        2. Contenedor (&lt;iframe&gt;)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => copyText("iframe", iframeSnippet)}
-                        className="text-xs text-blue-400 hover:text-blue-300 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#1C1C1F] border border-[#2E2E32] transition-colors"
-                      >
-                        {copiedKey === "iframe" ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                        {copiedKey === "iframe" ? "Copiado" : "Copiar"}
-                      </button>
+                    <div className="space-y-2">
+                      <div className="flex justify-between items-center">
+                        <span className="text-xs font-medium text-[#A1A1AA]">
+                          1. Burbuja flotante (&lt;script&gt;)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => copyText("script", scriptSnippet)}
+                          className="text-xs text-blue-400 hover:text-blue-300 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#1C1C1F] border border-[#2E2E32] transition-colors"
+                        >
+                          {copiedKey === "script" ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {copiedKey === "script" ? "Copiado" : "Copiar"}
+                        </button>
+                      </div>
+                      <pre className="bg-[#121214] border border-[#232326] text-[#E4E4E7] p-3.5 rounded-lg text-xs font-mono overflow-x-auto">
+                        {scriptSnippet}
+                      </pre>
                     </div>
-                    <pre className="bg-[#121214] border border-[#232326] text-[#E4E4E7] p-3.5 rounded-lg text-xs font-mono overflow-x-auto">
-                      {iframeSnippet}
-                    </pre>
+
+                    <div className="space-y-2">
+                      <div className="flex justify-between items-center">
+                        <span className="text-xs font-medium text-[#A1A1AA]">
+                          2. Contenedor (&lt;iframe&gt;)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => copyText("iframe", iframeSnippet)}
+                          className="text-xs text-blue-400 hover:text-blue-300 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#1C1C1F] border border-[#2E2E32] transition-colors"
+                        >
+                          {copiedKey === "iframe" ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {copiedKey === "iframe" ? "Copiado" : "Copiar"}
+                        </button>
+                      </div>
+                      <pre className="bg-[#121214] border border-[#232326] text-[#E4E4E7] p-3.5 rounded-lg text-xs font-mono overflow-x-auto">
+                        {iframeSnippet}
+                      </pre>
+                    </div>
                   </div>
                 </div>
               )}
