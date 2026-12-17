@@ -3,7 +3,6 @@ import { Link, useLocation } from 'react-router-dom';
 import {
   QrCode,
   CreditCard,
-  FileUp,
   FileText,
   BarChart,
   Bot,
@@ -22,7 +21,6 @@ const RAIL_ITEMS = [
   { to: '/folios', icon: BarChart, title: 'Creador de QR' },
   { to: '/profile', icon: ScanBarcode, title: 'Códigos de Barra' },
   { to: '/cheques', icon: CreditCard, title: 'Generador Cheques' },
-  { to: '/fileconverter', icon: FileUp, title: 'Convertidor de archivos' },
 ];
 
 const Inicio = ({ onLogout }) => {

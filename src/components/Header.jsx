@@ -11,7 +11,6 @@ const MobileMenu = ({ isOpen, onClose }) => {
     { to: '/settings', label: 'Tarjetas', icon: CreditCard },
     { to: '/cheques', label: 'Cheques', icon: CreditCard },
     { to: '/profile', label: 'Códigos de Barras', icon: Barcode },
-    { to: '/fileconverter', label: 'Convertidor xlsx', icon: Barcode },
   ];
 
   return (

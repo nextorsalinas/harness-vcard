@@ -1,7 +1,6 @@
 const fs = require("fs");
 const path = require("path");
 const QRCode = require("qrcode");
-const XLSX = require("xlsx");
 
 const VCARD_BASE_URLS = {
   psicofarma: "https://www.psicofarma.tech/vcard/index.php?view=vcadmin&link=",
@@ -141,31 +140,6 @@ const TOOL_DEFINITIONS = [
         },
       },
       required: ["codes"],
-    },
-  },
-  {
-    name: "convert_tabular_data",
-    description:
-      "Convierte datos tabulares entre CSV, TSV y JSON.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        inputData: {
-          type: "string",
-          description: "Contenido en texto CSV, TSV o JSON (arreglo de objetos).",
-        },
-        inputFormat: {
-          type: "string",
-          enum: ["csv", "tsv", "json"],
-          description: "Formato de entrada.",
-        },
-        outputFormat: {
-          type: "string",
-          enum: ["csv", "tsv", "json"],
-          description: "Formato de salida deseado.",
-        },
-      },
-      required: ["inputData", "inputFormat", "outputFormat"],
     },
   },
   {
@@ -407,30 +381,6 @@ async function executeTool(name, args = {}) {
         route: "/profile",
         note: "Los archivos GIF en ZIP se generan en la vista /profile con estos códigos.",
       };
-    }
-
-    case "convert_tabular_data": {
-      const { inputData, inputFormat, outputFormat } = args;
-      if (!inputData) return { error: "inputData es requerido." };
-
-      let rows = [];
-      if (inputFormat === "json") {
-        const parsed = JSON.parse(inputData);
-        rows = Array.isArray(parsed) ? parsed : [parsed];
-      } else {
-        const delimiter = inputFormat === "tsv" ? "\t" : ",";
-        const wb = XLSX.read(inputData, { type: "string", FS: delimiter });
-        const firstSheet = wb.Sheets[wb.SheetNames[0]];
-        rows = XLSX.utils.sheet_to_json(firstSheet);
-      }
-
-      if (outputFormat === "json") {
-        return { rowCount: rows.length, output: JSON.stringify(rows, null, 2) };
-      }
-      const ws = XLSX.utils.json_to_sheet(rows);
-      const fsSep = outputFormat === "tsv" ? "\t" : ",";
-      const output = XLSX.utils.sheet_to_csv(ws, { FS: fsSep });
-      return { rowCount: rows.length, output };
     }
 
     case "generate_vcf_file": {

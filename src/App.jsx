@@ -6,7 +6,6 @@ import Settings from './components/Settings';
 import Profile from './components/Profile';
 import Folios from './components/Folios';
 import Inicio from './components/Inicio';
-import FileConverter from './components/FileConverter';
 import AiHarness from './components/AiHarness';
 import RagStudio from './components/RagStudio';
 import RagEmbedChat from './components/RagEmbedChat';
@@ -44,7 +43,6 @@ const MainLayout = ({ onLogout }) => {
           <Route path="/settings" element={<Settings />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/folios" element={<Folios />} />
-          <Route path="/fileconverter" element={<FileConverter />} />
           <Route path="/harness" element={<AiHarness />} />
           <Route path="/rag" element={<RagStudio />} />
           <Route path="/vcf" element={<VcfGenerator />} />

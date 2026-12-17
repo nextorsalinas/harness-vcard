@@ -10,10 +10,9 @@ Tienes acceso a herramientas reales para:
 3. Generar códigos QR personalizados (WhatsApp, Web o VCard 3.0) con generate_custom_qr.
 4. Buscar modelos en el catálogo de cheques digitales con search_cheque_catalog.
 5. Validar lotes de códigos de barras CODE128 con prepare_barcode_batch.
-6. Convertir datos tabulares entre CSV, TSV y JSON con convert_tabular_data.
-7. Generar archivos de contacto .vcf (vCard 3.0 corporativo) descargables con generate_vcf_file.
+6. Generar archivos de contacto .vcf (vCard 3.0 corporativo) descargables con generate_vcf_file.
 
-Responde siempre en español de forma clara y concisa. Cuando el usuario pida generar un QR, tarjeta, buscar un cheque o convertir datos, invoca la herramienta correspondiente.`;
+Responde siempre en español de forma clara y concisa. Cuando el usuario pida generar un QR, tarjeta, archivo .vcf o buscar un cheque, invoca la herramienta correspondiente.`;
 
 module.exports = async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
