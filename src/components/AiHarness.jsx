@@ -223,6 +223,89 @@ const VcfArtifact = ({ artifact }) => {
   );
 };
 
+const CodeResultArtifact = ({ artifact }) => {
+  const [copied, setCopied] = useState(false);
+
+  const formattedResult =
+    artifact.result !== null && artifact.result !== undefined
+      ? typeof artifact.result === "string"
+        ? artifact.result
+        : JSON.stringify(artifact.result, null, 2)
+      : "";
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(formattedResult || artifact.error || "");
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  const isSuccess = artifact.status === "success";
+
+  return (
+    <div className="bg-[#1C1C1F] border border-[#2E2E32] rounded-xl p-3.5 flex flex-col gap-2.5 sm:col-span-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-xs font-medium text-white truncate">
+            {artifact.title}
+          </span>
+          <span
+            className={`text-[10px] px-2 py-0.5 rounded-full border ${
+              isSuccess
+                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                : "bg-red-500/10 border-red-500/30 text-red-400"
+            }`}
+          >
+            {artifact.status || "done"}
+          </span>
+          {artifact.subtitle && (
+            <span className="text-[11px] text-[#71717A] font-mono">
+              {artifact.subtitle}
+            </span>
+          )}
+        </div>
+        {(formattedResult || artifact.error) && (
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="text-[11px] text-blue-400 hover:text-blue-300 px-2 py-1 rounded bg-[#141416] border border-[#2E2E32] shrink-0"
+          >
+            {copied ? "Copiado" : "Copiar"}
+          </button>
+        )}
+      </div>
+
+      {artifact.code && (
+        <pre className="bg-[#121214] border border-[#232326] rounded-lg p-2.5 text-[11px] font-mono text-[#A1A1AA] overflow-x-auto whitespace-pre-wrap max-h-36">
+          {artifact.code}
+        </pre>
+      )}
+
+      {formattedResult && (
+        <div>
+          <div className="text-[10px] uppercase tracking-wider text-[#71717A] mb-1">
+            Resultado
+          </div>
+          <pre className="bg-[#121214] border border-[#232326] rounded-lg p-2.5 text-[11px] font-mono text-emerald-300 overflow-x-auto whitespace-pre-wrap max-h-48">
+            {formattedResult}
+          </pre>
+        </div>
+      )}
+
+      {artifact.logs && artifact.logs.length > 0 && (
+        <pre className="bg-[#121214] border border-[#232326] rounded-lg p-2 text-[11px] font-mono text-[#A1A1AA] overflow-x-auto">
+          {artifact.logs.join("\n")}
+        </pre>
+      )}
+
+      {artifact.error && (
+        <pre className="bg-red-500/10 border border-red-500/20 rounded-lg p-2.5 text-[11px] font-mono text-red-400 overflow-x-auto whitespace-pre-wrap">
+          {artifact.error}
+        </pre>
+      )}
+    </div>
+  );
+};
+
 const STORAGE_KEY = "arnes_conversations_v1";
 const ACTIVE_KEY = "arnes_active_conversation_v1";
 
@@ -605,6 +688,8 @@ const AiHarness = () => {
                           <AccessCardArtifact key={i} artifact={art} />
                         ) : art.type === "vcf" && art.vcfContent ? (
                           <VcfArtifact key={i} artifact={art} />
+                        ) : art.type === "code_result" ? (
+                          <CodeResultArtifact key={i} artifact={art} />
                         ) : (
                           <StyledQrArtifact key={i} artifact={art} />
                         )

@@ -11,8 +11,9 @@ Tienes acceso a herramientas reales para:
 4. Buscar modelos en el catálogo de cheques digitales con search_cheque_catalog.
 5. Validar lotes de códigos de barras CODE128 con prepare_barcode_batch.
 6. Generar archivos de contacto .vcf (vCard 3.0 corporativo) descargables con generate_vcf_file.
+7. Ejecutar código JavaScript o Python en el sandbox aislado NesCode para cálculos exactos, análisis o procesamiento de datos con run_sandbox_code.
 
-Responde siempre en español de forma clara y concisa. Cuando el usuario pida generar un QR, tarjeta, archivo .vcf o buscar un cheque, invoca la herramienta correspondiente.`;
+Responde siempre en español de forma clara y concisa. Cuando el usuario pida generar un QR, tarjeta, archivo .vcf, buscar un cheque o ejecutar/calcular código, invoca la herramienta correspondiente.`;
 
 module.exports = async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");

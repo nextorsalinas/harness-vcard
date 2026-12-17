@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const QRCode = require("qrcode");
+const { runNesCode } = require("./sandbox");
 
 const VCARD_BASE_URLS = {
   psicofarma: "https://www.psicofarma.tech/vcard/index.php?view=vcadmin&link=",
@@ -211,6 +212,34 @@ const TOOL_DEFINITIONS = [
         },
       },
       required: ["firstName"],
+    },
+  },
+  {
+    name: "run_sandbox_code",
+    description:
+      "Ejecuta código JavaScript o Python de forma aislada y efímera en el sandbox NesCode (OCI) para cálculos exactos, análisis o procesamiento de datos. En JavaScript escribe el cuerpo que retorna el resultado (ctx.payload trae los datos); en Python usa ctx['payload'] y return.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runtime: {
+          type: "string",
+          enum: ["javascript", "python"],
+          description: "Lenguaje a ejecutar (javascript o python).",
+        },
+        code: {
+          type: "string",
+          description: "Código a ejecutar en el sandbox.",
+        },
+        payload: {
+          type: "object",
+          description: "Objeto JSON opcional accesible desde ctx.payload (JS) o ctx['payload'] (Python).",
+        },
+        timeout_ms: {
+          type: "number",
+          description: "Límite de tiempo en ms (500 a 8000, por defecto 3000).",
+        },
+      },
+      required: ["code"],
     },
   },
 ];
@@ -443,6 +472,59 @@ async function executeTool(name, args = {}) {
           filename: `${slug}.vcf`,
         },
       };
+    }
+
+    case "run_sandbox_code": {
+      const runtime = args.runtime === "python" ? "python" : "javascript";
+      const code = String(args.code || "");
+      if (!code.trim()) {
+        return { error: "El parámetro 'code' es requerido." };
+      }
+
+      try {
+        const out = await runNesCode({
+          runtime,
+          code,
+          payload: args.payload || {},
+          timeout_ms: args.timeout_ms || 3000,
+        });
+        const duration = out?.metrics?.duration_ms;
+        return {
+          ...out,
+          artifact: {
+            type: "code_result",
+            title: `NesCode (${runtime === "python" ? "Python" : "JS V8"})`,
+            subtitle:
+              typeof duration === "number"
+                ? `${duration.toFixed(1)} ms`
+                : out?.status || "done",
+            runtime,
+            code,
+            status: out?.status || "success",
+            result: out?.result ?? null,
+            logs: Array.isArray(out?.logs) ? out.logs : [],
+            metrics: out?.metrics || null,
+            error: out?.error || null,
+          },
+        };
+      } catch (err) {
+        return {
+          status: "error",
+          error: err.message,
+          artifact: {
+            type: "code_result",
+            title: `NesCode (${runtime === "python" ? "Python" : "JS V8"})`,
+            subtitle: "error",
+            runtime,
+            code,
+            status: "error",
+            result: null,
+            logs: [],
+            metrics: null,
+            error: err.message,
+          },
+        };
+      }
     }
 
     default:

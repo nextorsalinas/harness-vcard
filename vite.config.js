@@ -16,6 +16,7 @@ function localApiPlugin() {
         if (route === '/api/chat') handler = require('./api/chat.js')
         else if (route === '/api/mcp') handler = require('./api/mcp.js')
         else if (route === '/api/auth') handler = require('./api/auth.js')
+        else if (route === '/api/sandbox') handler = require('./api/sandbox.js')
         else return next()
 
         if (req.method === 'POST') {

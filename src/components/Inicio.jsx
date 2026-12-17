@@ -9,6 +9,7 @@ import {
   ScanBarcode,
   BadgeCheck,
   Contact,
+  Terminal,
   LogOut,
 } from 'lucide-react';
 
@@ -21,6 +22,7 @@ const RAIL_ITEMS = [
   { to: '/folios', icon: BarChart, title: 'Creador de QR' },
   { to: '/profile', icon: ScanBarcode, title: 'Códigos de Barra' },
   { to: '/cheques', icon: CreditCard, title: 'Generador Cheques' },
+  { to: '/sandbox', icon: Terminal, title: 'NesCode Sandbox' },
 ];
 
 const Inicio = ({ onLogout }) => {
