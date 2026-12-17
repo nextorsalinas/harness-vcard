@@ -281,9 +281,7 @@ const RagStudio = () => {
             <h1 className="text-base font-semibold tracking-tight text-[#F4F4F5]">
               Rag Builder
             </h1>
-            <p className="text-xs text-[#A1A1AA]">
-              PDF / OCR + Supabase pgvector + DeepSeek
-            </p>
+            <p className="text-xs text-[#A1A1AA]">PDF/OCR</p>
           </div>
         </div>
 
@@ -325,14 +323,14 @@ const RagStudio = () => {
       <div
         className={
           showSplitEmbed && selectedId
-            ? "grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch"
+            ? "grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch"
             : ""
         }
       >
       {/* Main Workspace */}
       <div
         className={`${
-          showSplitEmbed && selectedId ? "xl:col-span-7 " : ""
+          showSplitEmbed && selectedId ? "lg:col-span-9 " : ""
         }bg-[#141416] border border-[#232326] rounded-xl overflow-hidden flex flex-col lg:flex-row min-h-[640px]`}
       >
         {/* Agents Sidebar */}
@@ -824,17 +822,14 @@ const RagStudio = () => {
         </section>
       </div>
 
-      {/* Nueva pantalla dividida: Vista Embebida */}
+      {/* Nueva pantalla dividida: Vista Embebida (1/4 de pantalla) */}
       {showSplitEmbed && selectedId && (
-        <aside className="xl:col-span-5 bg-[#141416] border border-[#232326] rounded-xl overflow-hidden flex flex-col min-h-[640px]">
-          <div className="px-4 py-3 border-b border-[#232326] bg-[#141416] flex items-center justify-between gap-2">
+        <aside className="lg:col-span-3 bg-[#141416] border border-[#232326] rounded-xl overflow-hidden flex flex-col min-h-[640px]">
+          <div className="px-3.5 py-3 border-b border-[#232326] bg-[#141416] flex items-center justify-between gap-2">
             <div className="min-w-0 flex items-center gap-2">
               <PanelRight className="w-4 h-4 text-blue-400 shrink-0" />
-              <span className="text-xs font-semibold text-[#F4F4F5] shrink-0">
+              <span className="text-xs font-semibold text-[#F4F4F5] truncate">
                 {agentForm.name || "Agente"}
-              </span>
-              <span className="text-[11px] font-mono text-[#71717A] bg-[#1C1C1F] border border-[#2E2E32] px-2 py-0.5 rounded truncate">
-                /embed/{selectedId}
               </span>
             </div>
 
