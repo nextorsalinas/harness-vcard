@@ -10,6 +10,7 @@ import {
   BadgeCheck,
   Contact,
   Terminal,
+  BookOpen,
   LogOut,
 } from 'lucide-react';
 
@@ -23,6 +24,7 @@ const RAIL_ITEMS = [
   { to: '/profile', icon: ScanBarcode, title: 'Códigos de Barra' },
   { to: '/cheques', icon: CreditCard, title: 'Generador Cheques' },
   { to: '/sandbox', icon: Terminal, title: 'NesCode Sandbox' },
+  { to: '/notebook', icon: BookOpen, title: 'Python Notebook' },
 ];
 
 const Inicio = ({ onLogout }) => {
