@@ -9,6 +9,7 @@ import {
   Bot,
   ScanBarcode,
   BadgeCheck,
+  Contact,
   LogOut,
 } from 'lucide-react';
 
@@ -17,6 +18,7 @@ const RAIL_ITEMS = [
   { to: '/rag', icon: FileText, title: 'Rag Builder' },
   { to: '/settings', icon: BadgeCheck, title: 'Tarjetas de Acceso' },
   { to: '/dashboard', icon: QrCode, title: 'QR Tarjetas' },
+  { to: '/vcf', icon: Contact, title: 'Generador VCF' },
   { to: '/folios', icon: BarChart, title: 'Creador de QR' },
   { to: '/profile', icon: ScanBarcode, title: 'Códigos de Barra' },
   { to: '/cheques', icon: CreditCard, title: 'Generador Cheques' },

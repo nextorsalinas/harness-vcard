@@ -10,6 +10,7 @@ import FileConverter from './components/FileConverter';
 import AiHarness from './components/AiHarness';
 import RagStudio from './components/RagStudio';
 import RagEmbedChat from './components/RagEmbedChat';
+import VcfGenerator from './components/VcfGenerator';
 import Login from './components/Login';
 
 const MainLayout = ({ onLogout }) => {
@@ -18,7 +19,8 @@ const MainLayout = ({ onLogout }) => {
   const isDarkPadded =
     location.pathname === '/cheques' ||
     location.pathname === '/rag' ||
-    location.pathname === '/dashboard';
+    location.pathname === '/dashboard' ||
+    location.pathname === '/vcf';
 
   return (
     <div className="flex h-screen bg-[#121214] overflow-hidden">
@@ -45,6 +47,7 @@ const MainLayout = ({ onLogout }) => {
           <Route path="/fileconverter" element={<FileConverter />} />
           <Route path="/harness" element={<AiHarness />} />
           <Route path="/rag" element={<RagStudio />} />
+          <Route path="/vcf" element={<VcfGenerator />} />
         </Routes>
       </main>
     </div>

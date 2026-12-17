@@ -11,6 +11,7 @@ Tienes acceso a herramientas reales para:
 4. Buscar modelos en el catálogo de cheques digitales con search_cheque_catalog.
 5. Validar lotes de códigos de barras CODE128 con prepare_barcode_batch.
 6. Convertir datos tabulares entre CSV, TSV y JSON con convert_tabular_data.
+7. Generar archivos de contacto .vcf (vCard 3.0 corporativo) descargables con generate_vcf_file.
 
 Responde siempre en español de forma clara y concisa. Cuando el usuario pida generar un QR, tarjeta, buscar un cheque o convertir datos, invoca la herramienta correspondiente.`;
 

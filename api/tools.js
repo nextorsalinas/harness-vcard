@@ -168,6 +168,77 @@ const TOOL_DEFINITIONS = [
       required: ["inputData", "inputFormat", "outputFormat"],
     },
   },
+  {
+    name: "generate_vcf_file",
+    description:
+      "Genera un archivo de contacto .vcf (vCard 3.0) corporativo (BIOGENTEC / PSICOFARMA u otra empresa) listo para descargar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        firstName: {
+          type: "string",
+          description: "Nombre(s) para el campo N (ej. ALEJANDRO).",
+        },
+        lastName: {
+          type: "string",
+          description: "Apellido(s) para el campo N (ej. TORRES).",
+        },
+        fullName: {
+          type: "string",
+          description: "Nombre completo FN opcional (ej. ALEJANDRO MORALES). Si se omite se une firstName + lastName.",
+        },
+        org: {
+          type: "string",
+          description: "Empresa u organización (ej. BIOGENTEC o PSICOFARMA).",
+        },
+        title: {
+          type: "string",
+          description: "Cargo o puesto (por defecto ASESOR MEDICO).",
+        },
+        workPhone: {
+          type: "string",
+          description: "Teléfono de oficina (por defecto 5541247400).",
+        },
+        cellPhone: {
+          type: "string",
+          description: "Teléfono celular (por defecto 1).",
+        },
+        vcardUser: {
+          type: "string",
+          description: "Usuario del enlace VCard (ej. victor.sanchez) para construir la URL automáticamente.",
+        },
+        url: {
+          type: "string",
+          description: "URL completa opcional de la VCard.",
+        },
+        email: {
+          type: "string",
+          description: "Correo electrónico laboral.",
+        },
+        street: {
+          type: "string",
+          description: "Calle y número (por defecto Av. División del Norte 3377).",
+        },
+        colony: {
+          type: "string",
+          description: "Colonia (por defecto Colonia El Rosario).",
+        },
+        borough: {
+          type: "string",
+          description: "Alcaldía o municipio (por defecto Alcaldía Coyoacán).",
+        },
+        postalCode: {
+          type: "string",
+          description: "Código postal (por defecto CP 04380).",
+        },
+        city: {
+          type: "string",
+          description: "Ciudad (por defecto Ciudad de México.).",
+        },
+      },
+      required: ["firstName"],
+    },
+  },
 ];
 
 function getOpenAITools() {
@@ -360,6 +431,68 @@ async function executeTool(name, args = {}) {
       const fsSep = outputFormat === "tsv" ? "\t" : ",";
       const output = XLSX.utils.sheet_to_csv(ws, { FS: fsSep });
       return { rowCount: rows.length, output };
+    }
+
+    case "generate_vcf_file": {
+      const fName = String(args.firstName || "").trim();
+      const lName = String(args.lastName || "").trim();
+      const fn =
+        String(args.fullName || "").trim() ||
+        [fName, lName].filter(Boolean).join(" ");
+      const org = String(args.org || "BIOGENTEC").trim();
+      const title = String(args.title || "ASESOR MEDICO").trim();
+      const workPhone = String(args.workPhone || "5541247400").trim();
+      const cellPhone = String(args.cellPhone || "1").trim();
+      const email = String(args.email || "").trim();
+      const street = String(args.street || "Av. División del Norte 3377").trim();
+      const colony = String(args.colony || "Colonia El Rosario").trim();
+      const borough = String(args.borough || "Alcaldía Coyoacán").trim();
+      const postalCode = String(args.postalCode || "CP 04380").trim();
+      const city = String(args.city || "Ciudad de México.").trim();
+
+      const domainKey = org.toUpperCase().includes("BIOGENTEC")
+        ? "biogentec"
+        : "psicofarma";
+      const vcardUser = String(args.vcardUser || "").trim();
+      const finalUrl =
+        String(args.url || "").trim() ||
+        (vcardUser ? `${VCARD_BASE_URLS[domainKey]}${vcardUser}` : "");
+
+      const vcfContent = [
+        "BEGIN:VCARD",
+        "VERSION:3.0",
+        `N:${lName};;${fName};`,
+        `FN:${fn}`,
+        `ORG:${org}`,
+        `TITLE:${title}`,
+        `TEL;TYPE=WORK,voice;VALUE=uri:${workPhone}`,
+        `TEL;TYPE=CELL,voice;VALUE=uri:${cellPhone}`,
+        `URL:${finalUrl}`,
+        `EMAIL;TYPE=INTERNET;TYPE=WORK:${email}`,
+        `ADR;TYPE=WORK,PREF:;;${street};${colony};${borough};${postalCode};${city}`,
+        "END:VCARD",
+      ].join("\r\n");
+
+      const slug = (vcardUser || fn || "contacto")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-zA-Z0-9._-]+/g, "_")
+        .toLowerCase();
+
+      return {
+        fullName: fn,
+        org,
+        email,
+        url: finalUrl,
+        vcfContent,
+        artifact: {
+          type: "vcf",
+          title: `Archivo VCF - ${fn || slug}`,
+          subtitle: `${org} · ${title}`,
+          vcfContent,
+          filename: `${slug}.vcf`,
+        },
+      };
     }
 
     default:

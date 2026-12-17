@@ -170,6 +170,59 @@ const StyledQrArtifact = ({ artifact }) => {
   );
 };
 
+const VcfArtifact = ({ artifact }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleDownload = () => {
+    const blob = new Blob([artifact.vcfContent || ""], {
+      type: "text/vcard;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = artifact.filename || "contacto.vcf";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(artifact.vcfContent || "");
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  return (
+    <div className="bg-[#1C1C1F] border border-[#2E2E32] rounded-xl p-3.5 flex flex-col gap-2.5 sm:col-span-2">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <div className="text-xs font-medium text-white">{artifact.title}</div>
+          {artifact.subtitle && (
+            <div className="text-[11px] text-[#A1A1AA]">{artifact.subtitle}</div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="text-[11px] text-blue-400 hover:text-blue-300 px-2 py-1 rounded bg-[#141416] border border-[#2E2E32]"
+        >
+          {copied ? "Copiado" : "Copiar"}
+        </button>
+      </div>
+      <pre className="bg-[#121214] border border-[#232326] rounded-lg p-2.5 text-[11px] font-mono text-[#E4E4E7] overflow-x-auto whitespace-pre-wrap break-all max-h-48">
+        {artifact.vcfContent}
+      </pre>
+      <button
+        type="button"
+        onClick={handleDownload}
+        className="self-start inline-flex items-center gap-1.5 text-xs bg-white text-[#121214] font-medium px-3 py-1.5 rounded-lg hover:bg-[#E4E4E7] transition-colors"
+      >
+        <Download className="w-3.5 h-3.5" />
+        Descargar {artifact.filename || "contacto.vcf"}
+      </button>
+    </div>
+  );
+};
+
 const STORAGE_KEY = "arnes_conversations_v1";
 const ACTIVE_KEY = "arnes_active_conversation_v1";
 
@@ -550,6 +603,8 @@ const AiHarness = () => {
                       {msg.artifacts.map((art, i) =>
                         art.type === "access_card" && art.cardData ? (
                           <AccessCardArtifact key={i} artifact={art} />
+                        ) : art.type === "vcf" && art.vcfContent ? (
+                          <VcfArtifact key={i} artifact={art} />
                         ) : (
                           <StyledQrArtifact key={i} artifact={art} />
                         )
