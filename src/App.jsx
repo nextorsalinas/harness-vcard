@@ -19,7 +19,8 @@ const MainLayout = ({ onLogout }) => {
     location.pathname === '/cheques' ||
     location.pathname === '/rag' ||
     location.pathname === '/dashboard' ||
-    location.pathname === '/vcf';
+    location.pathname === '/vcf' ||
+    location.pathname === '/profile';
 
   return (
     <div className="flex h-screen bg-[#121214] overflow-hidden">
