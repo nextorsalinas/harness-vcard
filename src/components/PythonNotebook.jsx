@@ -197,8 +197,8 @@ const PythonNotebook = () => {
   const [editingMdId, setEditingMdId] = useState(null);
   const [globalCounter, setGlobalCounter] = useState(1);
 
-  // Copiloto IA de Datos
-  const [showCopilot, setShowCopilot] = useState(true);
+  // Copiloto IA de Datos (inicia oculto hasta oprimir nextor-analitics)
+  const [showCopilot, setShowCopilot] = useState(false);
   const [copilotLoading, setCopilotLoading] = useState(false);
   const [copilotSummary, setCopilotSummary] = useState("");
   const [copilotSuggestions, setCopilotSuggestions] = useState([]);
@@ -331,7 +331,6 @@ const PythonNotebook = () => {
         { name: file.name, rows, columns },
       ];
       setDatasets(nextDatasets);
-      setShowCopilot(true);
 
       const nextCommon =
         nextDatasets.length >= 2
@@ -818,15 +817,31 @@ const PythonNotebook = () => {
           <button
             type="button"
             onClick={() => setShowCopilot((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors ${
               showCopilot
                 ? "bg-blue-600/20 border-blue-500/40 text-blue-300"
                 : "bg-[#1C1C1F] border-[#2E2E32] text-[#A1A1AA] hover:text-white"
             }`}
-            title="Asistente IA de Datos"
+            title={
+              showCopilot
+                ? "Ocultar panel para editar scripts manualmente"
+                : "Mostrar análisis y sugerencias de nextor-analitics"
+            }
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Asistente</span>
+            <span>{showCopilot ? "Tomar el control" : "nextor-analitics"}</span>
+            {!showCopilot &&
+              (copilotLoading ||
+                copilotSuggestions.length > 0 ||
+                copilotSummary) && (
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    copilotLoading
+                      ? "bg-amber-400 animate-pulse"
+                      : "bg-emerald-400"
+                  }`}
+                />
+              )}
           </button>
         </div>
       </header>
@@ -1174,7 +1189,7 @@ const PythonNotebook = () => {
                 <Sparkles className="w-4 h-4 text-blue-400" />
                 <div>
                   <h2 className="text-xs font-semibold text-[#F4F4F5]">
-                    Asistente de Datos
+                    nextor-analitics
                   </h2>
                   <p className="text-[11px] text-[#71717A]">
                     Analiza columnas y genera scripts Python
