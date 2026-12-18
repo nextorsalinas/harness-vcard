@@ -17,6 +17,7 @@ function localApiPlugin() {
         else if (route === '/api/mcp') handler = require('./api/mcp.js')
         else if (route === '/api/auth') handler = require('./api/auth.js')
         else if (route === '/api/sandbox') handler = require('./api/sandbox.js')
+        else if (route === '/api/notebook-ai') handler = require('./api/notebook-ai.js')
         else return next()
 
         if (req.method === 'POST') {
