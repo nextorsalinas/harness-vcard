@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import {
+  loadNotebookDataState,
+  saveNotebookDataState,
+  clearNotebookDataState,
+} from "../utils/notebookStorage";
+import {
   BookOpen,
   Play,
   Plus,
@@ -205,9 +210,35 @@ const PythonNotebook = () => {
   const [copilotPrompt, setCopilotPrompt] = useState("");
   const [copilotResult, setCopilotResult] = useState(null);
   const [copilotError, setCopilotError] = useState("");
+  const [hydrated, setHydrated] = useState(false);
 
   const fileInputRef = useRef(null);
   const dataInputRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    loadNotebookDataState().then((saved) => {
+      if (!active) return;
+      if (saved.datasets.length > 0) {
+        setDatasets(saved.datasets);
+        setCopilotSummary(saved.copilotSummary || "");
+        setCopilotSuggestions(saved.copilotSuggestions || []);
+      }
+      setHydrated(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveNotebookDataState({
+      datasets,
+      copilotSummary,
+      copilotSuggestions,
+    });
+  }, [hydrated, datasets, copilotSummary, copilotSuggestions]);
 
   useEffect(() => {
     try {
@@ -354,6 +385,14 @@ const PythonNotebook = () => {
       setCopilotSuggestions([]);
       setCopilotResult(null);
     }
+  };
+
+  const clearAllDatasets = () => {
+    setDatasets([]);
+    setCopilotSummary("");
+    setCopilotSuggestions([]);
+    setCopilotResult(null);
+    clearNotebookDataState();
   };
 
   const addCell = (type, afterIndex = null, initialSource = "") => {
@@ -887,6 +926,16 @@ const PythonNotebook = () => {
                     <span className="px-2 py-0.5 rounded bg-blue-500/10 border border-blue-500/30 text-blue-300">
                       En común: {commonColumns.join(", ")}
                     </span>
+                  )}
+                  {datasets.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={clearAllDatasets}
+                      className="px-2 py-0.5 rounded bg-[#1C1C1F] border border-[#2E2E32] text-[#A1A1AA] hover:text-red-400 font-sans transition-colors"
+                      title="Quitar todos los archivos guardados"
+                    >
+                      Limpiar todos
+                    </button>
                   )}
                 </div>
               </div>
