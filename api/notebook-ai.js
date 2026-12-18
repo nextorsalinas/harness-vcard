@@ -2,18 +2,18 @@ const { verifyAuth } = require("./_auth");
 
 const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
 
-const BASE_SYSTEM = `Eres un experto en Python para análisis y cruce de datos en un entorno aislado (Python 3 librería estándar ONLY — NO uses pandas, numpy ni librerías externas).
+const BASE_SYSTEM = `Eres un experto en Python para análisis y cruce de datos en un entorno Python 3 (Pyodide WebAssembly en el navegador, con librería estándar + pandas y numpy disponibles).
 
 VARIABLES GLOBALES YA INYECTADAS EN EL NOTEBOOK:
 - datos: lista de diccionarios (filas del último archivo cargado).
 - columnas: lista de nombres de columnas del último archivo.
 - archivos: diccionario { "nombre_archivo.ext": [ {...}, ... ] } con TODOS los archivos cargados.
-- exportar_csv(filas, filename="resultado.csv"): genera un CSV descargable directo en la UI a partir de una lista de diccionarios.
-- exportar_json(obj, filename="resultado.json"): genera un JSON descargable directo en la UI.
+- exportar_csv(filas_o_df, filename="resultado.csv"): genera un CSV descargable directo en la UI a partir de un pandas.DataFrame o de una lista de diccionarios.
+- exportar_json(obj, filename="resultado.json"): genera un JSON descargable directo en la UI (acepta DataFrame o lista/dict).
 
 REGLAS ESTRICTAS PARA CÓDIGO PYTHON:
-1. Usa solo librería estándar (csv, json, collections, datetime, statistics, math, re, itertools). Prohibido importar pandas o numpy.
-2. Al cruzar/unificar dos tablas por un campo llave, normaliza la llave con str(row.get("campo", "")).strip() para evitar fallos por espacios o tipos mixtos (int vs str).
+1. Puedes usar librería estándar (csv, json, collections, datetime, statistics, math, re, itertools) para scripts rápidos y ligeros, o pandas / numpy cuando ayude a hacer cruces (merge), agrupaciones (groupby) o limpieza avanzada de tablas.
+2. Al cruzar/unificar dos tablas por un campo llave, normaliza la llave con str(...).strip() para evitar fallos por espacios o tipos mixtos (int vs str).
 3. Imprime un resumen claro con print(...) (conteo de filas, coincidencias, primeras filas de muestra).
 4. Si el usuario pide crear/generar/exportar un CSV o archivo descargable, SIEMPRE llama a exportar_csv(resultado, "nombre.csv").
 5. Responde SIEMPRE en JSON válido.`;
@@ -76,7 +76,7 @@ ${schemaSummary}`;
     if (!String(prompt || "").trim()) {
       return res.status(400).json({ error: "Escribe qué necesitas hacer con los datos." });
     }
-    userInstruction = `Genera el script de Python (librería estándar) para cumplir esta solicitud del usuario y devuelve un JSON con exactamente esta forma:
+    userInstruction = `Genera el script de Python 3 (librería estándar o pandas/numpy según convenga) para cumplir esta solicitud del usuario y devuelve un JSON con exactamente esta forma:
 {
   "explanation": "Explicación breve en español de qué hace el script (1-2 líneas).",
   "code": "código python listo para ejecutar en una celda"

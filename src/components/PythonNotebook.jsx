@@ -5,6 +5,7 @@ import {
   saveNotebookDataState,
   clearNotebookDataState,
 } from "../utils/notebookStorage";
+import { runPythonInBrowser } from "../utils/pyodideEngine";
 import {
   BookOpen,
   Play,
@@ -30,85 +31,6 @@ import {
 } from "lucide-react";
 
 const STORAGE_KEY = "arnes_python_notebook_v2";
-
-const NOTEBOOK_RUNNER_PY = `import io, sys, ast, csv, json
-__exports = []
-
-def exportar_csv(filas, filename="resultado.csv"):
-    if not filas:
-        return "Sin filas para exportar"
-    cols = []
-    seen = set()
-    for row in filas:
-        if isinstance(row, dict):
-            for k in row.keys():
-                if k not in seen:
-                    seen.add(k)
-                    cols.append(k)
-    buf = io.StringIO()
-    if cols:
-        writer = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
-        writer.writeheader()
-        for row in filas:
-            if isinstance(row, dict):
-                writer.writerow({c: row.get(c, "") for c in cols})
-    else:
-        writer = csv.writer(buf)
-        for row in filas:
-            writer.writerow(row if isinstance(row, (list, tuple)) else [row])
-    __exports.append({
-        "filename": filename if filename.endswith(".csv") else f"{filename}.csv",
-        "mime": "text/csv;charset=utf-8",
-        "content": buf.getvalue(),
-    })
-    return f"CSV listo: {filename} ({len(filas)} filas)"
-
-def exportar_json(obj, filename="resultado.json"):
-    __exports.append({
-        "filename": filename if filename.endswith(".json") else f"{filename}.json",
-        "mime": "application/json;charset=utf-8",
-        "content": json.dumps(obj, ensure_ascii=False, indent=2),
-    })
-    return f"JSON listo: {filename}"
-
-__ns = {
-    "ctx": ctx,
-    "datos": ctx["payload"].get("datos", []),
-    "columnas": ctx["payload"].get("columnas", []),
-    "archivos": ctx["payload"].get("archivos", {}),
-    "exportar_csv": exportar_csv,
-    "exportar_json": exportar_json,
-}
-__prev_cells = ctx["payload"].get("prev_cells", [])
-__target_code = ctx["payload"].get("target_code", "")
-for __c in __prev_cells:
-    if __c.strip():
-        __old = sys.stdout
-        sys.stdout = io.StringIO()
-        try:
-            exec(__c, __ns)
-        finally:
-            sys.stdout = __old
-__exports.clear()
-__buf = io.StringIO()
-__old = sys.stdout
-sys.stdout = __buf
-__last_val = None
-try:
-    __tree = ast.parse(__target_code, mode="exec")
-    if __tree.body and isinstance(__tree.body[-1], ast.Expr):
-        __last_expr = ast.Expression(__tree.body.pop().value)
-        exec(compile(__tree, "<cell>", "exec"), __ns)
-        __last_val = eval(compile(__last_expr, "<cell>", "eval"), __ns)
-    else:
-        exec(compile(__tree, "<cell>", "exec"), __ns)
-finally:
-    sys.stdout = __old
-return {
-    "stdout": __buf.getvalue(),
-    "repr": repr(__last_val) if __last_val is not None else None,
-    "exports": __exports,
-}`;
 
 const createEmptyCodeCell = (source = "") => ({
   id: `cell_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -211,6 +133,8 @@ const PythonNotebook = () => {
   const [copilotResult, setCopilotResult] = useState(null);
   const [copilotError, setCopilotError] = useState("");
   const [hydrated, setHydrated] = useState(false);
+  const [engineState, setEngineState] = useState("idle");
+  const [engineLabel, setEngineLabel] = useState("Python 3 · Pyodide WASM");
 
   const fileInputRef = useRef(null);
   const dataInputRef = useRef(null);
@@ -481,49 +405,27 @@ const PythonNotebook = () => {
     setRunningIds((prev) => ({ ...prev, [cellId]: true }));
 
     try {
-      const res = await fetch("/api/sandbox", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          runtime: "python",
-          code: NOTEBOOK_RUNNER_PY,
-          payload: {
-            prev_cells: prevCells,
-            target_code: cell.source || "",
-            datos: activeDataset?.rows || [],
-            columnas: activeDataset?.columns || [],
-            archivos: archivosMap,
-          },
-          timeout_ms: 5000,
-        }),
+      const data = await runPythonInBrowser({
+        prevCells,
+        targetCode: cell.source || "",
+        datos: activeDataset?.rows || [],
+        columnas: activeDataset?.columns || [],
+        archivos: archivosMap,
+        onStatus: (state, label) => {
+          setEngineState(state);
+          if (label) setEngineLabel(label);
+        },
       });
-      const data = await res.json();
 
-      const cellOutput = !res.ok
-        ? {
-            stdout: "",
-            repr: null,
-            exports: [],
-            error: data?.error || "No se pudo ejecutar la celda.",
-          }
-        : data.status !== "success" || data.error
-        ? {
-            stdout: data.result?.stdout || "",
-            repr: data.result?.repr ?? null,
-            exports: Array.isArray(data.result?.exports) ? data.result.exports : [],
-            error: data.error || "Error durante la ejecución.",
-          }
-        : {
-            stdout: data.result?.stdout || "",
-            repr: data.result?.repr ?? null,
-            exports: Array.isArray(data.result?.exports) ? data.result.exports : [],
-            error: null,
-          };
+      const cellOutput = {
+        stdout: data.stdout || "",
+        repr: data.repr ?? null,
+        exports: Array.isArray(data.exports) ? data.exports : [],
+        error: data.error || null,
+      };
 
       const durationMs =
-        typeof data?.metrics?.duration_ms === "number"
-          ? data.metrics.duration_ms
-          : null;
+        typeof data?.duration_ms === "number" ? data.duration_ms : null;
 
       setCells((prev) =>
         prev.map((c) =>
@@ -627,7 +529,7 @@ const PythonNotebook = () => {
       nbformat_minor: 5,
       metadata: {
         kernelspec: {
-          display_name: "Python 3 (NesCode OCI)",
+          display_name: "Python 3 (Pyodide WASM)",
           language: "python",
           name: "python3",
         },
@@ -752,8 +654,25 @@ const PythonNotebook = () => {
               className="bg-transparent text-sm font-medium text-[#F4F4F5] focus:outline-none border-b border-transparent focus:border-[#3F3F46] w-36 sm:w-44 truncate"
               aria-label="Nombre del notebook"
             />
-            <div className="text-[10px] text-[#71717A] whitespace-nowrap">
-              Python 3 · NesCode OCI
+            <div className="flex items-center gap-1.5 text-[10px] whitespace-nowrap">
+              {engineState === "loading" ? (
+                <>
+                  <Loader2 className="w-2.5 h-2.5 text-amber-400 animate-spin shrink-0" />
+                  <span className="text-amber-300">{engineLabel}</span>
+                </>
+              ) : engineState === "ready" ? (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                  <span className="text-emerald-300">{engineLabel}</span>
+                </>
+              ) : engineState === "error" ? (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+                  <span className="text-red-400">{engineLabel}</span>
+                </>
+              ) : (
+                <span className="text-[#71717A]">{engineLabel}</span>
+              )}
             </div>
           </div>
         </div>
