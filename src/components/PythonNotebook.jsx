@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import * as XLSX from "xlsx";
 import {
   BookOpen,
   Play,
@@ -15,12 +16,20 @@ import {
   FileCode2,
   Type,
   PlayCircle,
+  FileSpreadsheet,
+  X,
+  RotateCcw,
 } from "lucide-react";
 
-const STORAGE_KEY = "arnes_python_notebook_v1";
+const STORAGE_KEY = "arnes_python_notebook_v2";
 
 const NOTEBOOK_RUNNER_PY = `import io, sys, ast
-__ns = {"ctx": ctx}
+__ns = {
+    "ctx": ctx,
+    "datos": ctx["payload"].get("datos", []),
+    "columnas": ctx["payload"].get("columnas", []),
+    "archivos": ctx["payload"].get("archivos", {}),
+}
 __prev_cells = ctx["payload"].get("prev_cells", [])
 __target_code = ctx["payload"].get("target_code", "")
 for __c in __prev_cells:
@@ -50,48 +59,20 @@ return {
     "repr": repr(__last_val) if __last_val is not None else None,
 }`;
 
-const DEFAULT_CELLS = [
-  {
-    id: "cell_intro",
-    type: "markdown",
-    source:
-      "# Notebook Python · Arnes\nEjecuta celdas de Python de forma aislada sobre **NesCode (OCI)**. Presiona `Shift + Enter` en una celda de código para ejecutarla; las variables de celdas anteriores se heredan automáticamente.",
-    output: null,
-    execCount: null,
-    durationMs: null,
-    status: null,
-  },
-  {
-    id: "cell_1",
-    type: "code",
-    source: `ventas = [120, 250, 380, 415]
-
-def promedio(xs):
-    return sum(xs) / len(xs)
-
-print(f"Registros cargados: {len(ventas)}")`,
-    output: null,
-    execCount: null,
-    durationMs: null,
-    status: null,
-  },
-  {
-    id: "cell_2",
-    type: "code",
-    source: `total = sum(ventas)
-print("Total:", total)
-round(promedio(ventas), 2)`,
-    output: null,
-    execCount: null,
-    durationMs: null,
-    status: null,
-  },
-];
+const createEmptyCodeCell = () => ({
+  id: `cell_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+  type: "code",
+  source: "",
+  output: null,
+  execCount: null,
+  durationMs: null,
+  status: null,
+});
 
 function loadNotebook() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { title: "Notebook_Arnes.ipynb", cells: DEFAULT_CELLS };
+    if (!raw) return { title: "Notebook_Arnes.ipynb", cells: [createEmptyCodeCell()] };
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed?.cells) && parsed.cells.length > 0) {
       return {
@@ -102,7 +83,7 @@ function loadNotebook() {
   } catch {
     // Ignore corrupt localStorage
   }
-  return { title: "Notebook_Arnes.ipynb", cells: DEFAULT_CELLS };
+  return { title: "Notebook_Arnes.ipynb", cells: [createEmptyCodeCell()] };
 }
 
 function renderMarkdownBlocks(source) {
@@ -151,11 +132,14 @@ const PythonNotebook = () => {
   const initial = loadNotebook();
   const [title, setTitle] = useState(initial.title);
   const [cells, setCells] = useState(initial.cells);
+  const [datasets, setDatasets] = useState([]);
+  const [dataError, setDataError] = useState("");
   const [runningIds, setRunningIds] = useState({});
   const [runningAll, setRunningAll] = useState(false);
   const [editingMdId, setEditingMdId] = useState(null);
   const [globalCounter, setGlobalCounter] = useState(1);
   const fileInputRef = useRef(null);
+  const dataInputRef = useRef(null);
 
   useEffect(() => {
     try {
@@ -164,6 +148,46 @@ const PythonNotebook = () => {
       // Ignore storage quota errors
     }
   }, [title, cells]);
+
+  const activeDataset = datasets[datasets.length - 1] || null;
+
+  const handleLoadDataFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setDataError("");
+
+    try {
+      let rows = [];
+      if (/\.json$/i.test(file.name)) {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        rows = Array.isArray(parsed) ? parsed : [parsed];
+      } else {
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: "array" });
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+      }
+
+      const columns =
+        rows.length > 0 && typeof rows[0] === "object" && rows[0] !== null
+          ? Object.keys(rows[0])
+          : [];
+
+      setDatasets((prev) => {
+        const filtered = prev.filter((d) => d.name !== file.name);
+        return [...filtered, { name: file.name, rows, columns }];
+      });
+    } catch (err) {
+      setDataError(`No se pudo cargar ${file.name}: ${err.message}`);
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const removeDataset = (name) => {
+    setDatasets((prev) => prev.filter((d) => d.name !== name));
+  };
 
   const addCell = (type, afterIndex = null) => {
     const newCell = {
@@ -195,7 +219,10 @@ const PythonNotebook = () => {
   };
 
   const deleteCell = (id) => {
-    setCells((prev) => prev.filter((c) => c.id !== id));
+    setCells((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      return next.length > 0 ? next : [createEmptyCodeCell()];
+    });
   };
 
   const moveCell = (idx, dir) => {
@@ -222,6 +249,11 @@ const PythonNotebook = () => {
     setGlobalCounter(1);
   };
 
+  const resetNotebook = () => {
+    setCells([createEmptyCodeCell()]);
+    setGlobalCounter(1);
+  };
+
   const executeSingleCell = async (cellId, currentCells, countNumber) => {
     const idx = currentCells.findIndex((c) => c.id === cellId);
     if (idx === -1) return;
@@ -232,6 +264,10 @@ const PythonNotebook = () => {
       .slice(0, idx)
       .filter((c) => c.type === "code")
       .map((c) => c.source || "");
+
+    const archivosMap = Object.fromEntries(
+      datasets.map((d) => [d.name, d.rows])
+    );
 
     setRunningIds((prev) => ({ ...prev, [cellId]: true }));
 
@@ -245,6 +281,9 @@ const PythonNotebook = () => {
           payload: {
             prev_cells: prevCells,
             target_code: cell.source || "",
+            datos: activeDataset?.rows || [],
+            columnas: activeDataset?.columns || [],
+            archivos: archivosMap,
           },
           timeout_ms: 5000,
         }),
@@ -477,6 +516,23 @@ const PythonNotebook = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <input
+            ref={dataInputRef}
+            type="file"
+            accept=".csv,.xlsx,.xls,.json"
+            onChange={handleLoadDataFile}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => dataInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-xs font-medium text-emerald-300 transition-colors"
+            title="Cargar CSV, Excel o JSON como variable datos"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Cargar datos</span>
+          </button>
+
           <button
             type="button"
             onClick={() => addCell("code")}
@@ -518,6 +574,15 @@ const PythonNotebook = () => {
             <Eraser className="w-3.5 h-3.5" />
           </button>
 
+          <button
+            type="button"
+            onClick={resetNotebook}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1C1C1F] hover:bg-[#27272A] border border-[#2E2E32] text-xs text-[#A1A1AA] hover:text-white transition-colors"
+            title="Limpiar notebook"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+
           <input
             ref={fileInputRef}
             type="file"
@@ -546,6 +611,64 @@ const PythonNotebook = () => {
           </button>
         </div>
       </header>
+
+      {dataError && (
+        <div className="bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-2.5 text-xs text-red-400 flex items-center justify-between">
+          <span>{dataError}</span>
+          <button
+            type="button"
+            onClick={() => setDataError("")}
+            className="text-red-400 hover:text-red-300"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Barra de datos cargados */}
+      {datasets.length > 0 && (
+        <div className="bg-[#141416] border border-[#232326] rounded-xl p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-[#E4E4E7] flex items-center gap-2">
+              <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+              Datos disponibles en Python
+            </span>
+            <span className="text-[11px] text-[#A1A1AA] font-mono">
+              Variables: <code className="text-emerald-300">datos</code>,{" "}
+              <code className="text-emerald-300">columnas</code>,{" "}
+              <code className="text-emerald-300">archivos</code>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {datasets.map((ds) => (
+              <div
+                key={ds.name}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#1C1C1F] border border-[#2E2E32] text-xs"
+              >
+                <span className="font-medium text-white">{ds.name}</span>
+                <span className="text-[#71717A]">
+                  {ds.rows.length} fila{ds.rows.length === 1 ? "" : "s"}
+                </span>
+                {ds.columns.length > 0 && (
+                  <span className="text-[#A1A1AA] font-mono truncate max-w-[220px]">
+                    [{ds.columns.slice(0, 4).join(", ")}
+                    {ds.columns.length > 4 ? ", ..." : ""}]
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => removeDataset(ds.name)}
+                  className="text-[#71717A] hover:text-red-400"
+                  title="Quitar archivo"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Lista de celdas */}
       <div className="space-y-3">
@@ -716,7 +839,11 @@ const PythonNotebook = () => {
                     onChange={(e) => updateCellSource(cell.id, e.target.value)}
                     onKeyDown={(e) => handleCodeKeyDown(e, cell)}
                     spellCheck={false}
-                    placeholder="# Escribe Python aquí... (Shift + Enter para ejecutar)"
+                    placeholder={
+                      activeDataset
+                        ? "# Usa datos, columnas o archivos[...] · Shift + Enter para ejecutar"
+                        : "# Escribe Python aquí o sube un CSV/Excel con 'Cargar datos' · Shift + Enter para ejecutar"
+                    }
                     className="w-full bg-[#121214] p-3.5 text-xs md:text-sm font-mono text-[#F4F4F5] placeholder-[#52525B] focus:outline-none leading-relaxed resize-y"
                   />
 

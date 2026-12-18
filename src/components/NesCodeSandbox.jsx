@@ -10,35 +10,10 @@ import {
   Clock,
 } from "lucide-react";
 
-const EXAMPLES = {
-  javascript: `const items = ctx.payload.items || [120, 250, 89.5];
-const subtotal = items.reduce((a, b) => a + b, 0);
-const iva = Number((subtotal * 0.16).toFixed(2));
-return {
-  engine: "NesCode V8 Isolate",
-  subtotal,
-  iva,
-  total: Number((subtotal + iva).toFixed(2)),
-};`,
-  python: `items = ctx["payload"].get("items", [120, 250, 89.5])
-subtotal = sum(items)
-iva = round(subtotal * 0.16, 2)
-return {
-    "engine": "NesCode Python Docker",
-    "subtotal": subtotal,
-    "iva": iva,
-    "total": round(subtotal + iva, 2),
-}`,
-};
-
-const DEFAULT_PAYLOAD = `{
-  "items": [1250.5, 480, 320.75]
-}`;
-
 const NesCodeSandbox = () => {
   const [runtime, setRuntime] = useState("javascript");
-  const [code, setCode] = useState(EXAMPLES.javascript);
-  const [payloadText, setPayloadText] = useState(DEFAULT_PAYLOAD);
+  const [code, setCode] = useState("");
+  const [payloadText, setPayloadText] = useState("{}");
   const [timeoutMs, setTimeoutMs] = useState(3000);
   const [running, setRunning] = useState(false);
   const [output, setOutput] = useState(null);
@@ -66,12 +41,6 @@ const NesCodeSandbox = () => {
 
   const handleSwitchRuntime = (nextRuntime) => {
     setRuntime(nextRuntime);
-    if (
-      code.trim() === EXAMPLES.javascript.trim() ||
-      code.trim() === EXAMPLES.python.trim()
-    ) {
-      setCode(EXAMPLES[nextRuntime]);
-    }
   };
 
   const handleRun = async () => {
@@ -218,13 +187,6 @@ const NesCodeSandbox = () => {
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setCode(EXAMPLES[runtime])}
-                className="text-xs px-2.5 py-1.5 rounded-lg bg-[#141416] border border-[#2E2E32] text-[#E4E4E7] hover:bg-[#232326]"
-              >
-                Cargar ejemplo
-              </button>
               <select
                 value={timeoutMs}
                 onChange={(e) => setTimeoutMs(Number(e.target.value))}
@@ -253,7 +215,12 @@ const NesCodeSandbox = () => {
               onChange={(e) => setCode(e.target.value)}
               onKeyDown={handleEditorKeyDown}
               spellCheck={false}
-              className="w-full bg-[#121214] border border-[#2E2E32] focus:border-[#3F3F46] focus:outline-none rounded-xl p-3.5 text-xs font-mono text-[#F4F4F5] leading-relaxed resize-y"
+              placeholder={
+                runtime === "python"
+                  ? "Escribe código Python aquí (usa ctx['payload'] para leer el JSON y return para devolver salida)..."
+                  : "Escribe código JavaScript aquí (usa ctx.payload para leer el JSON y return para devolver salida)..."
+              }
+              className="w-full bg-[#121214] border border-[#2E2E32] focus:border-[#3F3F46] focus:outline-none rounded-xl p-3.5 text-xs font-mono text-[#F4F4F5] placeholder-[#52525B] leading-relaxed resize-y"
             />
           </div>
 
