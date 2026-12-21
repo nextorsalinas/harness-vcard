@@ -141,6 +141,36 @@ def __arnes_run():
     __prev_cells = __payload.get("prev_cells", [])
     __target_code = __payload.get("target_code", "")
 
+    # Gráficas: matplotlib con backend sin pantalla; se capturan como PNG.
+    __plt = None
+    __images = []
+    if __payload.get("plots"):
+        try:
+            import matplotlib
+            matplotlib.use("agg", force=True)
+            import matplotlib.pyplot as __plt
+            __plt.show = lambda *a, **k: None
+        except Exception:
+            __plt = None
+
+    def __close_figs():
+        if __plt is not None:
+            __plt.close("all")
+
+    def __grab_figures():
+        if __plt is None:
+            return
+        import base64
+        for __n in __plt.get_fignums()[:10]:
+            __fig = __plt.figure(__n)
+            __b = io.BytesIO()
+            __fig.savefig(__b, format="png", dpi=110, bbox_inches="tight", facecolor="white")
+            __images.append({
+                "mime": "image/png",
+                "data": base64.b64encode(__b.getvalue()).decode("ascii"),
+            })
+        __plt.close("all")
+
     __buf = io.StringIO()
     __err_buf = io.StringIO()
     __old_out = sys.stdout
@@ -152,8 +182,10 @@ def __arnes_run():
                 sys.stdout = io.StringIO()
                 sys.stderr = io.StringIO()
                 exec(__c, __ns)
+                __close_figs()
 
         __exports.clear()
+        __close_figs()
         sys.stdout = __buf
         sys.stderr = __err_buf
         __last_val = None
@@ -166,6 +198,7 @@ def __arnes_run():
         else:
             exec(compile(__tree, "<cell>", "exec"), __ns)
 
+        __grab_figures()
         __stderr_text = __err_buf.getvalue()
         __stdout_text = __buf.getvalue()
         if __stderr_text:
@@ -176,6 +209,7 @@ def __arnes_run():
             "stdout": __stdout_text,
             "repr": repr(__last_val) if __last_val is not None else None,
             "exports": __exports,
+            "images": __images,
             "error": None,
         }, ensure_ascii=False, default=str)
     except Exception:
@@ -192,6 +226,7 @@ def __arnes_run():
     finally:
         sys.stdout = __old_out
         sys.stderr = __old_err
+        __close_figs()
         globals().pop("__arnes_payload_json", None)
 
 __arnes_run()
@@ -219,10 +254,24 @@ export async function runPythonInBrowser({
       }
     }
 
+    // ¿El código grafica? (incluye df.plot() sin importar matplotlib)
+    const usesPlots = /matplotlib|pyplot|seaborn|\.plot\s*\(|\.hist\s*\(|\.boxplot\s*\(/.test(
+      combinedCode
+    );
+    if (usesPlots) {
+      onStatus?.("loading", "Cargando gráficas (matplotlib)...");
+      try {
+        await pyodide.loadPackage("matplotlib");
+      } catch {
+        // Si falla, Python mostrará el ImportError normal
+      }
+    }
+
     onStatus?.("loading", "Ejecutando Python...");
     pyodide.globals.set(
       "__arnes_payload_json",
       JSON.stringify({
+        plots: usesPlots,
         prev_cells: prevCells,
         target_code: targetCode,
         datos,
@@ -241,6 +290,7 @@ export async function runPythonInBrowser({
       stdout: parsed.stdout || "",
       repr: parsed.repr ?? null,
       exports: Array.isArray(parsed.exports) ? parsed.exports : [],
+      images: Array.isArray(parsed.images) ? parsed.images : [],
       error: parsed.error || null,
       duration_ms,
     };
