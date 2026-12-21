@@ -1093,7 +1093,7 @@ const VideoStudio = () => {
   }
 
   return (
-    <div className="max-w-[1500px] mx-auto text-zinc-200">
+    <div className="lg:h-[calc(100vh-3rem)] lg:flex lg:flex-col text-zinc-200">
 
       {error && (
         <div className="mb-3 flex items-start justify-between gap-3 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-300">
@@ -1105,7 +1105,7 @@ const VideoStudio = () => {
       )}
 
       {/* Línea de tiempo + controles de reproducción, al inicio de la pantalla */}
-      <div className="mb-4">
+      <div className="mb-3 shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-1.5">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs font-medium text-zinc-300">Línea de tiempo</span>
@@ -1160,9 +1160,6 @@ const VideoStudio = () => {
           </span>
           </div>
         </div>
-        {clips.length === 0 && (
-          <p className="text-[11px] text-zinc-500 mb-1.5">Agrega clips para verlos aquí en la línea de tiempo.</p>
-        )}
         <Timeline
           clips={clips}
           timeline={timeline}
@@ -1189,9 +1186,9 @@ const VideoStudio = () => {
         />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-[500px_1fr] gap-4">
-        {/* ---------- Panel izquierdo: lista de clips ---------- */}
-        <div className="space-y-3">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(300px,24%)_minmax(0,1fr)_minmax(300px,26%)] gap-3 lg:flex-1 lg:min-h-0">
+        {/* ---------- Panel 1: archivos y navegador de clips ---------- */}
+        <div className="rounded-xl border border-[#232326] bg-[#101012] p-3 flex flex-col gap-2.5 lg:min-h-0 min-h-[320px]">
           <div
             onDragOver={(e) => {
               if (e.dataTransfer.types.includes("Files")) {
@@ -1227,48 +1224,7 @@ const VideoStudio = () => {
             </label>
           </div>
 
-          <div className="rounded-lg border border-[#232326] bg-[#141416] p-3 space-y-2">
-            <label className="text-xs text-zinc-400">Tema / contexto del video (para el guion IA)</label>
-            <textarea
-              value={topic}
-              onChange={(e) => patch({ topic: e.target.value })}
-              rows={2}
-              placeholder="Ej. Tutorial para solicitar una tarjeta de acceso paso a paso"
-              className="w-full rounded-md bg-[#0f0f11] border border-[#27272A] px-2 py-1.5 text-xs focus:outline-none focus:border-cyan-600"
-            />
-            <div className="flex flex-wrap gap-2 items-center">
-              <button className={btn} onClick={aiScript} disabled={busy.script || !clips.length}>
-                {busy.script ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                {clips.some((s) => s.script.trim()) ? "Mejorar diálogos con IA" : "Redactar diálogos con IA"}
-              </button>
-              <select
-                value={voice}
-                onChange={(e) => patch({ voice: e.target.value })}
-                className="rounded-md bg-[#0f0f11] border border-[#27272A] px-2 py-1.5 text-xs"
-              >
-                {VOICES.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                className={btnPrimary}
-                onClick={generateAllVoices}
-                disabled={anyBusy || !missingVoice}
-                title={missingVoice ? `${missingVoice} clip(s) sin voz` : "Todos tienen voz"}
-              >
-                {busy.all ? <Loader2 size={13} className="animate-spin" /> : <Mic size={13} />}
-                Generar voz ({missingVoice})
-              </button>
-            </div>
-          </div>
-
-          {clips.length === 0 && (
-            <p className="text-xs text-zinc-500 text-center py-6">
-              Aún no hay clips. Agrega imágenes, videos o audios para comenzar.
-            </p>
-          )}
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
 
           {/* Lista de clips: solo nombre, tipo y duración */}
           <div className="rounded-lg border border-[#232326] bg-[#141416] divide-y divide-[#1f1f23] overflow-hidden">
@@ -1339,6 +1295,138 @@ const VideoStudio = () => {
                 </div>
               );
             })}
+          </div>
+
+          {clips.length > 0 && (
+            <button
+              className={`${btn} w-full justify-center border-dashed`}
+              onClick={() => document.getElementById("vs-add-more")?.click()}
+            >
+              <Plus size={13} /> Agregar más clips
+              <input
+                id="vs-add-more"
+                type="file"
+                accept="image/*,video/*,audio/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  addFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+            </button>
+          )}
+
+          </div>
+        </div>
+
+        {/* ---------- Panel 2: vista previa ---------- */}
+        <div className="rounded-xl border border-[#232326] bg-[#101012] p-3 flex flex-col gap-2.5 lg:min-h-0 min-h-[420px]">
+          <div className="relative flex-1 min-h-[160px] rounded-lg border border-[#232326] bg-black overflow-hidden">
+            <canvas
+              ref={canvasRef}
+              width={FORMATS[format].w}
+              height={FORMATS[format].h}
+              className="absolute inset-0 m-auto rounded"
+              style={{ maxWidth: "100%", maxHeight: "100%" }}
+            />
+            {!clips.length && (
+              <div className="absolute inset-0 flex items-center justify-center text-sm text-zinc-500 pointer-events-none">
+                La vista previa aparecerá aquí
+              </div>
+            )}
+          </div>
+
+              <div className="rounded-lg border border-cyan-900/60 bg-[#101a1e] px-3 py-2 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-cyan-300">Transición</span>
+                <select
+                  value={transition}
+                  disabled={mode !== "idle"}
+                  onChange={(e) => patch({ transition: e.target.value })}
+                  className="rounded-md bg-[#0f0f11] border border-[#27272A] px-2 py-1.5 text-xs"
+                >
+                  <option value="none">Sin transición (corte directo)</option>
+                  <option value="fade">Fundido simple</option>
+                  <option value="elegant">Elegante (fundido + acercamiento suave)</option>
+                </select>
+                <label className="inline-flex items-center gap-1.5 text-xs text-zinc-300">
+                  <input type="checkbox" checked={motion} disabled={mode !== "idle"} onChange={(e) => patch({ motion: e.target.checked })} />
+                  Zoom lento en imágenes
+                </label>
+                <span className="text-xs font-medium text-cyan-300 ml-2">Tamaño de la imagen</span>
+                <div className="flex gap-1.5 flex-wrap items-center">
+                  <select
+                    value={imageFit}
+                    disabled={mode !== "idle"}
+                    onChange={(e) => patch({ imageFit: e.target.value })}
+                    className="rounded-md bg-[#0f0f11] border border-[#27272A] px-2 py-1.5 text-xs"
+                  >
+                    <option value="fit">Ajustar al marco</option>
+                    <option value="fill">Rellenar el marco (recorta)</option>
+                    <option value="full">Pantalla completa</option>
+                  </select>
+                  <input
+                    type="range"
+                    min="50"
+                    max="120"
+                    step="5"
+                    value={imageScale}
+                    disabled={mode !== "idle"}
+                    onChange={(e) => patch({ imageScale: Number(e.target.value) })}
+                    className="w-28"
+                    aria-label="Escala de la imagen"
+                  />
+                  <span className="text-[11px] text-zinc-300 w-10">{imageScale}%</span>
+                  {(imageFit !== "fit" || imageScale !== 100) && (
+                    <button className="text-[11px] text-cyan-400 hover:text-cyan-300" onClick={() => patch({ imageFit: "fit", imageScale: 100 })}>
+                      Restablecer
+                    </button>
+                  )}
+                </div>
+              </div>
+
+
+          <div className="h-1.5 rounded bg-[#232326] overflow-hidden">
+            <div className="h-full bg-cyan-500" style={{ width: `${progress * 100}%` }} />
+          </div>
+
+        </div>
+
+        {/* ---------- Panel 3: formato, estilo y ajustes ---------- */}
+        <div className="rounded-xl border border-[#232326] bg-[#101012] p-3 flex flex-col gap-2.5 lg:min-h-0 overflow-y-auto">
+          <div className="rounded-lg border border-[#232326] bg-[#141416] p-3 space-y-3">
+            <div className="flex flex-wrap gap-4">
+              <div>
+                <div className="text-[11px] text-zinc-500 mb-1">Formato</div>
+                <div className="flex gap-1.5 flex-wrap">
+                  {Object.entries(FORMATS).map(([key, f]) => (
+                    <button
+                      key={key}
+                      disabled={mode !== "idle"}
+                      onClick={() => patch({ format: key })}
+                      className={`${btn} ${format === key ? "!border-cyan-500 !text-cyan-300" : ""}`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500 mb-1">Estilo visual</div>
+                <div className="flex gap-1.5 flex-wrap">
+                  {Object.entries(STYLES).map(([key, st]) => (
+                    <button
+                      key={key}
+                      disabled={mode !== "idle"}
+                      onClick={() => patch({ style: key })}
+                      className={`${btn} ${style === key ? "!border-cyan-500 !text-cyan-300" : ""}`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Detalle del clip seleccionado: diálogo y voz */}
@@ -1439,25 +1527,42 @@ const VideoStudio = () => {
             );
           })()}
 
-          {clips.length > 0 && (
-            <button
-              className={`${btn} w-full justify-center border-dashed`}
-              onClick={() => document.getElementById("vs-add-more")?.click()}
-            >
-              <Plus size={13} /> Agregar más clips
-              <input
-                id="vs-add-more"
-                type="file"
-                accept="image/*,video/*,audio/*"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  addFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-            </button>
-          )}
+          <div className="rounded-lg border border-[#232326] bg-[#141416] p-3 space-y-2">
+            <label className="text-xs text-zinc-400">Tema / contexto del video (para el guion IA)</label>
+            <textarea
+              value={topic}
+              onChange={(e) => patch({ topic: e.target.value })}
+              rows={2}
+              placeholder="Ej. Tutorial para solicitar una tarjeta de acceso paso a paso"
+              className="w-full rounded-md bg-[#0f0f11] border border-[#27272A] px-2 py-1.5 text-xs focus:outline-none focus:border-cyan-600"
+            />
+            <div className="flex flex-wrap gap-2 items-center">
+              <button className={btn} onClick={aiScript} disabled={busy.script || !clips.length}>
+                {busy.script ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                {clips.some((s) => s.script.trim()) ? "Mejorar diálogos con IA" : "Redactar diálogos con IA"}
+              </button>
+              <select
+                value={voice}
+                onChange={(e) => patch({ voice: e.target.value })}
+                className="rounded-md bg-[#0f0f11] border border-[#27272A] px-2 py-1.5 text-xs"
+              >
+                {VOICES.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                className={btnPrimary}
+                onClick={generateAllVoices}
+                disabled={anyBusy || !missingVoice}
+                title={missingVoice ? `${missingVoice} clip(s) sin voz` : "Todos tienen voz"}
+              >
+                {busy.all ? <Loader2 size={13} className="animate-spin" /> : <Mic size={13} />}
+                Generar voz ({missingVoice})
+              </button>
+            </div>
+          </div>
 
           <div className="rounded-lg border border-[#232326] bg-[#141416] p-3 space-y-2">
             <div className="flex items-center gap-2 text-xs">
@@ -1509,119 +1614,7 @@ const VideoStudio = () => {
             </div>
           </div>
         </div>
-
-        {/* ---------- Panel derecho: vista previa ---------- */}
-        <div className="space-y-3 xl:sticky xl:top-0 self-start">
-          <div className="rounded-lg border border-[#232326] bg-[#141416] p-3 space-y-3">
-            <div className="flex flex-wrap gap-4">
-              <div>
-                <div className="text-[11px] text-zinc-500 mb-1">Formato</div>
-                <div className="flex gap-1.5 flex-wrap">
-                  {Object.entries(FORMATS).map(([key, f]) => (
-                    <button
-                      key={key}
-                      disabled={mode !== "idle"}
-                      onClick={() => patch({ format: key })}
-                      className={`${btn} ${format === key ? "!border-cyan-500 !text-cyan-300" : ""}`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-zinc-500 mb-1">Estilo visual</div>
-                <div className="flex gap-1.5 flex-wrap">
-                  {Object.entries(STYLES).map(([key, st]) => (
-                    <button
-                      key={key}
-                      disabled={mode !== "idle"}
-                      onClick={() => patch({ style: key })}
-                      className={`${btn} ${style === key ? "!border-cyan-500 !text-cyan-300" : ""}`}
-                    >
-                      {st.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-[#232326] bg-black p-2 flex justify-center relative">
-            <canvas
-              ref={canvasRef}
-              width={FORMATS[format].w}
-              height={FORMATS[format].h}
-              className="max-w-full rounded"
-              style={{ maxHeight: "62vh", width: "auto", height: "auto" }}
-            />
-            {!clips.length && (
-              <div className="absolute inset-0 flex items-center justify-center text-sm text-zinc-500 pointer-events-none">
-                La vista previa aparecerá aquí
-              </div>
-            )}
-          </div>
-
-              <div className="rounded-lg border border-cyan-900/60 bg-[#101a1e] px-3 py-2 flex flex-wrap items-center gap-2">
-                <span className="text-xs font-medium text-cyan-300">Transición</span>
-                <select
-                  value={transition}
-                  disabled={mode !== "idle"}
-                  onChange={(e) => patch({ transition: e.target.value })}
-                  className="rounded-md bg-[#0f0f11] border border-[#27272A] px-2 py-1.5 text-xs"
-                >
-                  <option value="none">Sin transición (corte directo)</option>
-                  <option value="fade">Fundido simple</option>
-                  <option value="elegant">Elegante (fundido + acercamiento suave)</option>
-                </select>
-                <label className="inline-flex items-center gap-1.5 text-xs text-zinc-300">
-                  <input type="checkbox" checked={motion} disabled={mode !== "idle"} onChange={(e) => patch({ motion: e.target.checked })} />
-                  Zoom lento en imágenes
-                </label>
-                <span className="text-xs font-medium text-cyan-300 ml-2">Tamaño de la imagen</span>
-                <div className="flex gap-1.5 flex-wrap items-center">
-                  <select
-                    value={imageFit}
-                    disabled={mode !== "idle"}
-                    onChange={(e) => patch({ imageFit: e.target.value })}
-                    className="rounded-md bg-[#0f0f11] border border-[#27272A] px-2 py-1.5 text-xs"
-                  >
-                    <option value="fit">Ajustar al marco</option>
-                    <option value="fill">Rellenar el marco (recorta)</option>
-                    <option value="full">Pantalla completa</option>
-                  </select>
-                  <input
-                    type="range"
-                    min="50"
-                    max="120"
-                    step="5"
-                    value={imageScale}
-                    disabled={mode !== "idle"}
-                    onChange={(e) => patch({ imageScale: Number(e.target.value) })}
-                    className="w-28"
-                    aria-label="Escala de la imagen"
-                  />
-                  <span className="text-[11px] text-zinc-300 w-10">{imageScale}%</span>
-                  {(imageFit !== "fit" || imageScale !== 100) && (
-                    <button className="text-[11px] text-cyan-400 hover:text-cyan-300" onClick={() => patch({ imageFit: "fit", imageScale: 100 })}>
-                      Restablecer
-                    </button>
-                  )}
-                </div>
-              </div>
-
-          <div className="h-1.5 rounded bg-[#232326] overflow-hidden">
-            <div className="h-full bg-cyan-500" style={{ width: `${progress * 100}%` }} />
-          </div>
-
-          <p className="text-[11px] text-zinc-500">
-            La exportación se graba en tiempo real: deja esta pestaña visible hasta que termine y se
-            descargue el archivo ({pickRecorderMime()?.startsWith("video/mp4") ? "MP4" : "WebM"} en este navegador).
-            {hasVideo && " Los videos se reproducen sin su audio original; se usan solo la voz y la música."}
-          </p>
-        </div>
       </div>
-
     </div>
   );
 };
