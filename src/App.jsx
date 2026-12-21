@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Route, Routes, useLocation, Navigate } from 'react-router-dom';
 import Dashboard from './components/Dashboard';
 import Cheques from './components/Cheques';
 import Settings from './components/Settings';
@@ -15,14 +15,16 @@ import PythonNotebook from './components/PythonNotebook';
 import VideoStudio from './components/VideoStudio';
 import Login from './components/Login';
 
-const MainLayout = ({ onLogout }) => {
+const MainLayout = ({ onLogout, role }) => {
   const location = useLocation();
-  const isAgentHome = location.pathname === '/' || location.pathname === '/harness';
+  const isCreator = role === 'creator';
+  const isAgentHome =
+    !isCreator && (location.pathname === '/' || location.pathname === '/harness');
 
   return (
     <div className="flex h-screen bg-[#121214] overflow-hidden">
       <aside className="w-14 md:w-16 border-r border-[#232326] bg-[#141416] shrink-0 overflow-y-auto">
-        <Inicio onLogout={onLogout} />
+        <Inicio onLogout={onLogout} role={role} />
       </aside>
 
       <main
@@ -30,6 +32,15 @@ const MainLayout = ({ onLogout }) => {
           isAgentHome ? 'p-0' : 'p-4 md:p-6'
         }`}
       >
+        {isCreator ? (
+          // Acceso limitado: solo Creador de QR, Notebook y Video Studio.
+          <Routes>
+            <Route path="/folios" element={<Folios />} />
+            <Route path="/notebook" element={<PythonNotebook />} />
+            <Route path="/video" element={<VideoStudio />} />
+            <Route path="*" element={<Navigate to="/folios" replace />} />
+          </Routes>
+        ) : (
         <Routes>
           <Route path="/" element={<AiHarness />} />
           <Route path="/dashboard" element={<Dashboard />} />
@@ -44,6 +55,7 @@ const MainLayout = ({ onLogout }) => {
           <Route path="/notebook" element={<PythonNotebook />} />
           <Route path="/video" element={<VideoStudio />} />
         </Routes>
+        )}
       </main>
     </div>
   );
@@ -51,6 +63,18 @@ const MainLayout = ({ onLogout }) => {
 
 const ProtectedApp = () => {
   const [authState, setAuthState] = useState('checking'); // 'checking' | 'authenticated' | 'unauthenticated'
+  const [role, setRole] = useState(null);
+
+  // Tras iniciar sesión, vuelve a leer la sesión para conocer el rol.
+  const refreshSession = async () => {
+    try {
+      const data = await fetch('/api/auth').then((r) => r.json());
+      setRole(data.authenticated ? data.role : null);
+      setAuthState(data.authenticated ? 'authenticated' : 'unauthenticated');
+    } catch {
+      setAuthState('unauthenticated');
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -58,6 +82,7 @@ const ProtectedApp = () => {
       .then((res) => res.json())
       .then((data) => {
         if (!active) return;
+        setRole(data.authenticated ? data.role : null);
         setAuthState(data.authenticated ? 'authenticated' : 'unauthenticated');
       })
       .catch(() => {
@@ -72,6 +97,7 @@ const ProtectedApp = () => {
     try {
       await fetch('/api/auth', { method: 'DELETE' });
     } finally {
+      setRole(null);
       setAuthState('unauthenticated');
     }
   };
@@ -89,10 +115,10 @@ const ProtectedApp = () => {
   }
 
   if (authState === 'unauthenticated') {
-    return <Login onSuccess={() => setAuthState('authenticated')} />;
+    return <Login onSuccess={refreshSession} />;
   }
 
-  return <MainLayout onLogout={handleLogout} />;
+  return <MainLayout onLogout={handleLogout} role={role} />;
 };
 
 const App = () => {

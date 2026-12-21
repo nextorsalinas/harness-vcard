@@ -35,13 +35,18 @@ module.exports = async function handler(req, res) {
     // Contraseña de administrador (opcional): da acceso a los agentes con datos corporativos.
     const adminPassword = process.env.ARNES_ADMIN_PASSWORD;
     const isAdmin = Boolean(adminPassword) && safeEqualPassword(password, adminPassword);
-    if (!isAdmin && !safeEqualPassword(password, expected)) {
+    // Contraseña de creador (opcional): solo Creador de QR, Notebook y Video Studio.
+    const creatorPassword = process.env.ARNES_CREATOR_PASSWORD;
+    const isCreator =
+      !isAdmin && Boolean(creatorPassword) && safeEqualPassword(password, creatorPassword);
+    if (!isAdmin && !isCreator && !safeEqualPassword(password, expected)) {
       return res.status(401).json({ error: "Contraseña incorrecta." });
     }
 
+    const role = isAdmin ? "admin" : isCreator ? "creator" : "user";
     const token = signToken({
-      sub: isAdmin ? "arnes-admin" : "arnes-user",
-      role: isAdmin ? "admin" : "user",
+      sub: `arnes-${role}`,
+      role,
       exp: Date.now() + SESSION_TTL_MS,
     });
 

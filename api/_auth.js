@@ -78,11 +78,23 @@ function verifyAuth(req) {
   return Boolean(getSession(req));
 }
 
-// "admin" solo si la sesión se creó con ARNES_ADMIN_PASSWORD; si no, "user".
+// "admin": ARNES_ADMIN_PASSWORD · "creator": ARNES_CREATOR_PASSWORD (solo QR, Notebook y Video)
+// · "user": ARNES_ACCESS_PASSWORD.
 function getRole(req) {
   const s = getSession(req);
   if (!s) return null;
-  return s.role === "admin" ? "admin" : "user";
+  if (s.role === "admin") return "admin";
+  if (s.role === "creator") return "creator";
+  return "user";
+}
+
+// Responde 403 y devuelve true si la sesión es de "creator" (acceso limitado).
+function denyCreator(req, res) {
+  if (getRole(req) === "creator") {
+    res.status(403).json({ error: "Tu acceso no incluye esta herramienta." });
+    return true;
+  }
+  return false;
 }
 
 function safeEqualPassword(input, expected) {
@@ -99,5 +111,6 @@ module.exports = {
   verifyAuth,
   getSession,
   getRole,
+  denyCreator,
   safeEqualPassword,
 };

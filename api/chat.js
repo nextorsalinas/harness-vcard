@@ -1,5 +1,5 @@
 const { getOpenAITools, executeTool } = require("./tools");
-const { verifyAuth, getRole } = require("./_auth");
+const { denyCreator, verifyAuth, getRole } = require("./_auth");
 const { getAgent } = require("./_agents");
 const { toOpenAITools, executeAgentTool } = require("./_agent-tools");
 
@@ -33,6 +33,7 @@ module.exports = async function handler(req, res) {
   if (!verifyAuth(req)) {
     return res.status(401).json({ error: "No autorizado. Inicia sesión." });
   }
+  if (denyCreator(req, res)) return;
 
   const { messages = [], apiKey: clientApiKey, agentId = null } = req.body || {};
   let { model = "deepseek-chat" } = req.body || {};

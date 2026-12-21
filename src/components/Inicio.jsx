@@ -29,8 +29,13 @@ const RAIL_ITEMS = [
   { to: '/video', icon: Video, title: 'Video Studio' },
 ];
 
-const Inicio = ({ onLogout }) => {
+// Rutas disponibles para el rol "creator".
+const CREATOR_ROUTES = ['/folios', '/notebook', '/video'];
+
+const Inicio = ({ onLogout, role }) => {
   const location = useLocation();
+  const items =
+    role === 'creator' ? RAIL_ITEMS.filter((i) => CREATOR_ROUTES.includes(i.to)) : RAIL_ITEMS;
 
   return (
     <nav
@@ -52,7 +57,7 @@ const Inicio = ({ onLogout }) => {
 
       <div className="w-7 h-px bg-[#27272A] mb-2" />
 
-      {RAIL_ITEMS.map((item) => {
+      {items.map((item) => {
         const Icon = item.icon;
         const isActive =
           location.pathname === item.to ||
