@@ -1,0 +1,129 @@
+# Memoria del Proyecto — Arnes (`harness-vcard`)
+
+Documento de continuidad para retomar el desarrollo exactamente donde quedó la sesión anterior.
+
+---
+
+## 1. Información General del Entorno y Despliegue
+- **Workspace:** `c:\Users\nsalinas\Documents\nuevos\plantilla\cheques-digitales`
+- **Repositorio GitHub:** `nextorsalinas/harness-vcard` (rama `main`, último commit local: `c4e0ea2`)
+  - *Nota:* `git push origin main` falla en entornos no interactivos porque Git Credential Manager no puede abrir ventana de login. El usuario hace `git push` desde su terminal local; para desplegar directo se usa `vercel --prod --yes`.
+- **Producción Vercel:** `https://arnes-two.vercel.app`
+  - Proyecto Vercel: `arnes` (`prj_3e1w18sZ5IXPSI990aVgJCKHKm4T`)
+  - Último deploy: `dpl_84fXwa33EZ2Je4dzgyr7YsjVNwvD` (`READY`)
+- **Shell del entorno:** Windows PowerShell 5.1 (usar `;` en lugar de `&&`).
+- **Restricción clave del usuario:** Mantener todo en **capa gratuita (\$0/mes)**.
+- **Autenticación:** Toda ruta de UI (excepto `/embed/:agentId`) y toda API bajo `/api/*` está protegida con `ARNES_ACCESS_PASSWORD` en `api/_auth.js` (`verifyAuth(req)`) y `api/auth.js`.
+- **Estilo visual:** Modo oscuro unificado (`#121214`, `#141416`, bordes `#232326`, `#27272A`). Navegación principal en rail lateral izquierdo (`src/components/Inicio.jsx`) y rutas en `src/App.jsx`.
+
+---
+
+## 2. Estado Actual de los Módulos
+
+### Completado recientemente: Python Notebook (`/notebook`)
+- **Motor:** Migrado de NesCode OCI a **Pyodide `v0.26.4` (WebAssembly en el navegador)** en `src/utils/pyodideEngine.js`.
+- **Capacidades:** Corre Python 3, librería estándar, `pandas` y `numpy` (cargados automáticamente vía `loadPackagesFromImports`) sin límite de 4.5 MB de Vercel.
+- **UI y almacenamiento:** `src/components/PythonNotebook.jsx` + `src/utils/notebookStorage.js` (`IndexedDB` para persistir datasets y análisis al recargar).
+- **Copiloto IA (`nextor-analitics`):** `api/notebook-ai.js` usando `DEEPSEEK_API_KEY` (ya configurada en Vercel). Soporta librería estándar y `pandas`/`numpy`, más `exportar_csv()` y `exportar_json()`.
+
+### Estado de Oracle Cloud (OCI) / NesCode
+- La VM `nescode-sandbox-engine` (`163.192.152.225`) en OCI está `STOPPED` y bloqueada por Oracle (`409 IncorrectState: disabled`) al haber terminado el periodo de prueba y requerir tarjeta de crédito.
+- `/notebook` **ya no depende de NesCode**. Solo `api/sandbox.js` y la herramienta `ejecutar_python` en `api/chat.js` siguen apuntando a NesCode.
+
+---
+
+## 3. Tarea En Curso: Nueva Herramienta "Video Studio" (Generador de Videos)
+
+El usuario pidió evaluar el proyecto de referencia en `C:\Users\nsalinas\Downloads\rh` (HyperFrames + Edge TTS) y crear una herramienta equivalente dentro de Arnes, **pero genérica y configurable** (no fija al tutorial de RH).
+
+### Qué se observó en `C:\Users\nsalinas\Downloads\rh`
+- Entradas: capturas (`imagenes/1.png`..`12.png`), guion (`locucion.txt`), música (`HR Tutorial Background Vibe.mp3`).
+- Voz y tiempos: Edge TTS (`es-MX-JorgeNeural` / `es-MX-DaliaNeural`) con archivo `proyecto-hyperframes/audio_segments/segments.json` que guarda timestamps por palabra.
+- Composición (`proyecto-hyperframes/comp/index.html`): animación tipo Ken Burns, badge superior por bloque, subtítulos sincronizados al pie, música de fondo y pantalla final en negro con título ("Gracias").
+
+### Requerimientos confirmados por el usuario para Arnes
+1. **Carga de referencias:** Subir imágenes/capturas por diapositiva (arrastrar, agregar, eliminar, reordenar) y música de fondo opcional.
+2. **Guion:** Texto narrativo por cada diapositiva (editable manualmente y con botón opcional para redactar/mejorar con DeepSeek usando `DEEPSEEK_API_KEY`).
+3. **Generación de voz:**
+   - Generar voz en el servidor con Edge TTS (ej. voces `es-MX-JorgeNeural` y `es-MX-DaliaNeural`) devolviendo MP3 + marcas de tiempo por palabra/frase para sincronizar duración de diapositiva y subtítulos.
+   - Permitir fallback: subir un archivo de audio propio (`.mp3`) por si Edge TTS llegara a fallar o el usuario prefiere voz grabada.
+4. **Múltiples estilos visuales y formatos:**
+   - **Formatos:**
+     - **Horizontal** (ej. `1920x1080` 16:9, y opcional `1350x950`).
+     - **Vertical** (ej. `1080x1920` 9:16 para Reels / TikTok / Shorts).
+   - **Estilos visuales seleccionables:** (ej. *Tech Oscuro*, *Corporativo Limpio*, *Dinámico / Social*), ajustando tipografía, colores de acento, estilo de subtítulos, badges/lower-thirds y transiciones.
+5. **Vista previa y exportación en navegador (\$0/mes):**
+   - Reproductor en vivo en la misma vista con la animación, subtítulos sincronizados, audio de voz + música de fondo y cierre final.
+   - Exportación directa a video desde el navegador (`canvas` + `AudioContext` + `MediaRecorder` en MP4 cuando el navegador lo soporte o WebM).
+   - Persistencia local en `IndexedDB` (mismo patrón que `src/utils/notebookStorage.js`).
+
+---
+
+## 4a. Avance de la sesión del 18/12/2026 (Video Studio implementado, sin commit ni deploy)
+
+Hecho y verificado con `npm run build` (código 0):
+- `msedge-tts@2.1.1` instalado con `--ignore-scripts` (su script `npx only-allow pnpm` falla porque **`npx` está roto en esta máquina**: `Cannot find module ...npx-cli.js`; tampoco hay `eslint` en `node_modules`).
+- `api/tts.js`: POST `{text, voice, rate}` → `{audioBase64, mime, durationMs, words[], sentences[]}`. Protegido con `verifyAuth`, voces en lista blanca, escape XML, máx. 3000 caracteres. Probado localmente en Node (MP3 + tiempos por palabra correctos).
+- `api/video-script.js`: DeepSeek, POST `{topic, slideCount, existing[]}` → `{slides[]}`. **No probado** con la API real.
+- `src/utils/videoStorage.js` (IndexedDB), `src/utils/videoRenderer.js` (formatos, 3 estilos, línea de tiempo, `drawFrame`, `pickRecorderMime`), `src/components/VideoStudio.jsx`.
+- Ruta `/video` en `src/App.jsx` e ícono `Video` en `RAIL_ITEMS` de `Inicio.jsx`.
+
+Pendiente:
+- **Probar en navegador** (`/video`): reproducción, sincronía de subtítulos y exportación MP4/WebM; nada de la UI se ha ejecutado aún.
+- **Probar `/api/tts` en Vercel**: Edge TTS funciona desde esta PC, pero no está confirmado desde IPs de Vercel.
+- Commit (solo archivos nuevos/modificados de Video Studio, sin `deepssek.txt`, imágenes sueltas ni `memori.md`) y `vercel --prod --yes`.
+
+---
+
+## 4c. Notebook: nextor-analitics v2 (18/12/2026, sin commit ni deploy)
+- Panel = solo **análisis** de los datos cargados (modo `analyze` en `api/notebook-ai.js`; se quitaron las sugerencias) + **chat**.
+- Modo `chat`: recibe historial, esquemas y las celdas (id, código, salida, error). Devuelve `{reply, code, cellId}`; `cellId` solo si existe en el notebook. Con `cellId` corrige esa celda; sin él crea una nueva.
+- UI: botón ✨ en cada celda de código ("Mejorar" / "Corregir error", este último se envía solo); chip "Trabajando en la celda [n]"; botones Aplicar y ejecutar / Solo aplicar.
+- Verificado: build OK y backend con DeepSeek simulado. **No probado con DeepSeek real** (falta `DEEPSEEK_API_KEY` en local).
+
+---
+
+## 4d. Migración del agente "RuBi Cheques" de Neolchat (LibreChat) a Arnes (21/12/2026, sin commit ni deploy)
+- Neolchat (`www.extenciones.psicofarma.tech/neolchat`) está fuera de línea; Superset (`bi.psicofarma.tech`) sigue activo. Origen: `Documents\Proyectos\librechat-deploy` (`dump_backup\agents.json`, `mcp\superset-mcp`).
+- Solo se migró RuBi Cheques. NesCode (3 herramientas), ML, Jev y Marimo NO se migraron.
+- Archivos nuevos: `api/_agents.js` (registro), `api/_rubi-cheques-prompt.js` (instrucciones, adaptadas: sin enlaces de descarga), `api/_agent-tools.js` (11 herramientas), `api/_superset.js` (cliente + guardrail Vacante/Incapacidad), `api/_reports.js` (xlsx/pdf/pptx con exceljs, pdf-lib, pptxgenjs).
+- Acceso: sesión con rol. `ARNES_ADMIN_PASSWORD` da rol `admin` (único que ve y puede usar el agente); la contraseña normal (`ARNES_ACCESS_PASSWORD`) da rol `user`. `/api/auth` GET devuelve `role` y `agents`. Sin `ARNES_ADMIN_PASSWORD` el agente queda deshabilitado.
+- Variables de entorno necesarias en Vercel: `ARNES_ADMIN_PASSWORD`, `SUPERSET_USERNAME`, `SUPERSET_PASSWORD` (idealmente un usuario de solo lectura), opcional `SUPERSET_URL` (por defecto bi.psicofarma.tech).
+- UI: `AiHarness.jsx` con selector de agente y botón de descarga de archivos (los archivos no se guardan al recargar). `vercel.json`: `maxDuration` 60 s para `api/chat.js`.
+- Verificado: build OK y prueba E2E con Superset y DeepSeek simulados (roles, guardrail, Excel, el archivo no entra al contexto del modelo). **No probado con Superset ni DeepSeek reales.**
+- Ojo: las instrucciones del agente traen cifras de benchmark fijas (noviembre 2026) que pueden estar desactualizadas.
+
+---
+
+## 4b. PENDIENTE (pausado el 18/12/2026): Video Studio v2 con HyperFrames
+
+Idea del usuario: lista de clips (imágenes **y videos**) con nombre, tipo y duración; campo de diálogo por clip; reordenar arrastrando; botón "crear video completo con HyperFrames".
+- HyperFrames = composición HTML + GSAP (`data-start`/`data-duration`) que la CLI `hyperframes` renderiza a MP4 con Chromium + FFmpeg. Referencia: `C:\Users\nsalinas\Downloads\rh\proyecto-hyperframes\comp\index.html`. No corre en navegador ni en Vercel.
+- Decisión del usuario: **motor de render en backend desacoplado** (worker/microservicio Node + Chromium + FFmpeg, con cola y estado de progreso), no bloquear peticiones HTTP.
+- Decisiones aceptadas: mantener el export actual del navegador (MediaRecorder) como "exportar rápido".
+- **Sin resolver:** dónde aloja el worker con $0/mes (opciones: PC local con Docker, Cloud Run con tarjeta, otro servidor). OCI está bloqueado.
+- Fases sugeridas: (1) UI de lista de clips + generador del proyecto HyperFrames; (2) worker con cola; (3) hosting.
+
+---
+
+## 4. Plan original (referencia)
+
+1. **Instalar y probar TTS en Node/Vercel (`api/tts.js`):**
+   - `msedge-tts@2.1.1` aún **no** está instalado en `package.json` (se consultó su versión pero no se completó el `npm install`).
+   - Instalar `npm install msedge-tts@2.1.1 --save` (o verificar su funcionamiento real en serverless de Vercel: generación de MP3 en base64/buffer + `WordBoundary` timestamps).
+   - Proteger `api/tts.js` con `verifyAuth(req)` de `api/_auth.js`.
+2. **Opcional — endpoint IA para guion (`api/video-script.js` o reutilizar patrón de `api/notebook-ai.js`):**
+   - Protegido con `verifyAuth(req)`, usa `DEEPSEEK_API_KEY` para sugerir o pulir el guion de las diapositivas a partir de una idea/tema.
+3. **Crear almacenamiento en IndexedDB (`src/utils/videoStorage.js`):**
+   - Guardar proyecto actual (diapositivas con imágenes, guion, audios generados, formato y estilo elegidos) para sobrevivir recargas.
+4. **Crear componente `src/components/VideoStudio.jsx`:**
+   - Panel izquierdo: lista de diapositivas (subir imágenes, reordenar, guion, generar voz individual o de todo el proyecto, subir MP3 manual, música de fondo).
+   - Selector de **Formato** (Horizontal 16:9 / Vertical 9:16) y **Estilo visual** (mínimo 3 estilos distintos).
+   - Panel derecho: vista previa en `<canvas>` con reproducción en vivo (Ken Burns, badges, subtítulos palabra por palabra/frase, pantalla final) y botón **Exportar Video** (`MediaRecorder` mezclando canvas + voz + música).
+5. **Registrar ruta e ícono en Arnes:**
+   - Agregar ruta `/video` en `src/App.jsx`.
+   - Agregar ícono en `RAIL_ITEMS` dentro de `src/components/Inicio.jsx` (y opcionalmente en `src/components/SideNav.jsx`).
+6. **Verificar y desplegar:**
+   - Correr `npm run build` (debe terminar con código 0).
+   - Hacer `git add` + `git commit` de los archivos nuevos/modificados (sin incluir archivos untracked ajenos como `deepssek.txt` o imágenes sueltas en raíz).
+   - Desplegar a producción con `vercel --prod --yes` y verificar en `https://arnes-two.vercel.app/video`.

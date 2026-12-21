@@ -29,3 +29,7 @@ dist-ssr
 **/.env
 google-credentials.json
 .vercel
+
+.vercel
+.env*
+deepssek.txt
