@@ -59,7 +59,7 @@ El usuario pidió evaluar el proyecto de referencia en `C:\Users\nsalinas\Downlo
 
 ---
 
-## 4a. Avance de la sesión del 18/12/2026 (Video Studio implementado, sin commit ni deploy)
+## 4a. Avance de la sesión del 18/12/2026 (Video Studio implementado, desplegado el 21/12/2026)
 
 Hecho y verificado con `npm run build` (código 0):
 - `msedge-tts@2.1.1` instalado con `--ignore-scripts` (su script `npx only-allow pnpm` falla porque **`npx` está roto en esta máquina**: `Cannot find module ...npx-cli.js`; tampoco hay `eslint` en `node_modules`).
@@ -75,7 +75,7 @@ Pendiente:
 
 ---
 
-## 4c. Notebook: nextor-analitics v2 (18/12/2026, sin commit ni deploy)
+## 4c. Notebook: nextor-analitics v2 (18/12/2026, desplegado el 21/12/2026)
 - Panel = solo **análisis** de los datos cargados (modo `analyze` en `api/notebook-ai.js`; se quitaron las sugerencias) + **chat**.
 - Modo `chat`: recibe historial, esquemas y las celdas (id, código, salida, error). Devuelve `{reply, code, cellId}`; `cellId` solo si existe en el notebook. Con `cellId` corrige esa celda; sin él crea una nueva.
 - UI: botón ✨ en cada celda de código ("Mejorar" / "Corregir error", este último se envía solo); chip "Trabajando en la celda [n]"; botones Aplicar y ejecutar / Solo aplicar.
@@ -83,7 +83,7 @@ Pendiente:
 
 ---
 
-## 4d. Migración del agente "RuBi Cheques" de Neolchat (LibreChat) a Arnes (21/12/2026, sin commit ni deploy)
+## 4d. Migración del agente "RuBi Cheques" de Neolchat (LibreChat) a Arnes (21/12/2026, desplegado el 21/12/2026)
 - Neolchat (`www.extenciones.psicofarma.tech/neolchat`) está fuera de línea; Superset (`bi.psicofarma.tech`) sigue activo. Origen: `Documents\Proyectos\librechat-deploy` (`dump_backup\agents.json`, `mcp\superset-mcp`).
 - Solo se migró RuBi Cheques. NesCode (3 herramientas), ML, Jev y Marimo NO se migraron.
 - Archivos nuevos: `api/_agents.js` (registro), `api/_rubi-cheques-prompt.js` (instrucciones, adaptadas: sin enlaces de descarga), `api/_agent-tools.js` (11 herramientas), `api/_superset.js` (cliente + guardrail Vacante/Incapacidad), `api/_reports.js` (xlsx/pdf/pptx con exceljs, pdf-lib, pptxgenjs).
@@ -95,7 +95,7 @@ Pendiente:
 
 ---
 
-## 4e. Video Studio rediseñado: lista de clips (21/12/2026, sin commit ni deploy)
+## 4e. Video Studio rediseñado: lista de clips (21/12/2026, desplegado el 21/12/2026)
 - `VideoStudio.jsx` reescrito: lista de clips (imágenes y videos) con nombre, tipo, duración, diálogo por clip, reordenar arrastrando (o con flechas), voz IA / audio propio por clip.
 - Videos se reproducen sin audio original (solo voz y música); si la voz dura más que el video, se congela el último cuadro. Imágenes: duración automática o manual.
 - `videoRenderer.js`: `buildTimeline` con `kind`, `mediaDurationS`, `manualDurationS`; sin Ken Burns en videos.
@@ -105,8 +105,35 @@ Pendiente:
 - Voz: velocidad por clip (-30 %..+60 %). BUG corregido: `msedge-tts` espera multiplicador (1.0 = normal); antes se mandaba 0 y salía a media velocidad (`api/tts.js` hace 1 + rate).
 - Opciones de proyecto: transición (sin / fundido simple / elegante), tamaño de imagen (ajustar / rellenar / pantalla completa + escala), zoom lento opcional (apagado). Subtítulos eliminados del render.
 - Kokoro probado: sin voces en español, descartado. Chatterbox: requiere GPU, no se usa (regla $0).
-- Pendiente: probar `/api/tts` en Vercel y `/api/video-script` con clave DeepSeek (local no la tiene); desplegar Video Studio (método copia limpia).
-- `vite build` OK.
+- Estado: desplegado en producción y probado por el usuario (video de prueba exportado, voz IA incluida).
+- Pendiente: probar el guion con IA (`/api/video-script`) en producción; en local no hay `DEEPSEEK_API_KEY`.
+- Diseño final: línea de tiempo arriba (mín. 20 s, ajustada al ancho; zoom opcional con scroll sin barra) y 3 paneles (clips · vista previa · formato/ajustes) en una sola pantalla; pantalla final vacía por defecto (`endTitleV: 2` migra el "Gracias" antiguo).
+
+---
+
+## 4f. Rol "creator" (21/12/2026, desplegado)
+- Tercera contraseña opcional `ARNES_CREATOR_PASSWORD` (Vercel, Production) → rol `creator`. Roles: `admin` (`ARNES_ADMIN_PASSWORD`), `creator`, `user` (`ARNES_ACCESS_PASSWORD`).
+- creator solo ve Creador de QR (`/folios`), Python Notebook, Video Studio y Primas Dominicales; entra directo a `/video`. En el servidor, `/api/chat`, `/api/mcp` y `/api/sandbox` le responden 403 (`denyCreator` en `api/_auth.js`).
+- `App.jsx` lee el rol de `GET /api/auth` tras el login (`refreshSession`); `Inicio.jsx` filtra el menú por rol.
+
+---
+
+## 4g. Primas Dominicales (21/12/2026, desplegado)
+- Herramienta `/primas` (admin y creator; el rol `user` no la ve). Sustituye al flujo de n8n "Incidencias OTC". Todo corre en el navegador (los archivos con nombres y nóminas no salen del equipo).
+- Código: `src/utils/primasDominicales.js` (lectura/cálculo/Excel con exceljs, import dinámico) y `src/components/PrimasDominicales.jsx`.
+- El archivo de Incidencias es un calendario de ~55 meses (jun-2022 a dic-2026): meses en celdas combinadas de la fila 2 (nombres repetidos cada año; enero como fecha → ancla del año), fila 3 = día de la semana, fila 4 = número de día, datos desde la fila 5 (cols 1-4: supervisor, posición, ruta, nombre). Asistencia = celda con relleno verde (`00B050`; también acento 6 del tema).
+- Catálogo (ESTRUCTURA FDV): se usa la hoja del mes elegido (p. ej. "Estructura FDV Noviembre 2026"), no siempre la primera como hacía n8n. Cruce por N° RUTA; nómina con ceros a la izquierda (7 dígitos).
+- Salida: Excel con formato profesional (título, filtros, totales con fórmulas, hoja Resumen, impresión horizontal). Nombre: `primas_dominicales(22_29_noviembre_2026).xlsx`.
+
+---
+
+## 4h. Notas de operación (21/12/2026)
+- Despliegue: copia limpia del HEAD en `C:\Users\nsalinas\scratch\arnes-deploy-notebook` (con `.vercel` enlazado) y `vercel --prod --yes`. `vercel.json` lleva `installCommand: "npm install --ignore-scripts"` porque `msedge-tts` tiene un `preinstall` que exige pnpm.
+- Voz: Edge TTS (`msedge-tts`). `rate` es un multiplicador (1.0 = normal); `api/tts.js` envía `1 + rate`. Kokoro no tiene voces en español (descartado); Chatterbox requiere GPU (descartado por la regla de $0).
+- MCP de n8n (`n8n-neolpharma`) copiado de `.gemini` a la configuración de usuario de Claude (`claude mcp add --scope user`). El flujo n8n "Incidencias OTC" sigue publicado con webhook público sin autenticación: despublicar.
+- Pendientes de seguridad: rotar la clave de DeepSeek pegada en el chat y la de `deepssek.txt`; quitar `NODE_TLS_REJECT_UNAUTHORIZED=0` del equipo.
+- Pendientes de verificación: PDF/PowerPoint del agente RuBi Cheques en vivo, matplotlib del Notebook en el navegador, cifras de Superset vs Dashboard 3.
+- Git: todo está en `main` (GitHub al día hasta `c343add`); la rama de trabajo se eliminó. Archivos sin seguimiento a propósito: `Captura de pantalla 2026-12-11 164405.png`, `arneslogo.jpeg`, `isotipo.jpeg`.
 
 ---
 
