@@ -61,9 +61,11 @@ const MIN_SLIDE_S = 2.5;
 const NO_AUDIO_S = 4;
 const END_S = 3;
 const FADE_S = 0.45;
+const ELEGANT_S = 0.9;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 
 // Estima tiempos por palabra cuando no hay marcas (audio subido a mano).
 function estimateWords(script, durationMs) {
@@ -79,17 +81,38 @@ function estimateWords(script, durationMs) {
   });
 }
 
-// slides: [{ script, words, audioDurationS }] -> línea de tiempo en segundos.
+// clips: [{ kind, script, words, audioDurationS, mediaDurationS, manualDurationS }]
+// -> línea de tiempo en segundos.
+// - Imagen: dura lo que pida el usuario, o lo que dure la voz (4 s si no hay voz).
+// - Video: dura lo que dura el clip; si la voz es más larga, se congela el último cuadro.
+// - Nunca se corta la voz.
 export function buildTimeline(slides) {
   let cursor = 0;
   const items = slides.map((s) => {
     const hasAudio = s.audioDurationS > 0;
-    const dur = hasAudio
+    const voiceNeeds = hasAudio
       ? Math.max(MIN_SLIDE_S, LEAD_IN_S + s.audioDurationS + TAIL_S)
-      : NO_AUDIO_S;
+      : 0;
+    let dur;
+    // Recorte del video (segundos del archivo original que se usan).
+    const full = s.mediaDurationS || NO_AUDIO_S;
+    const srcStart = Math.min(Math.max(0, s.trimStartS || 0), Math.max(0, full - 0.3));
+    const srcEnd = s.trimEndS > 0 ? Math.min(s.trimEndS, full) : full;
+    const visible = Math.max(0.3, srcEnd - srcStart);
+    if (s.kind === "video") {
+      dur = Math.max(visible, voiceNeeds);
+    } else if (s.manualDurationS > 0) {
+      dur = Math.max(s.manualDurationS, voiceNeeds);
+    } else {
+      dur = hasAudio ? voiceNeeds : NO_AUDIO_S;
+    }
     const item = {
+      kind: s.kind === "video" || s.kind === "audio" ? s.kind : "image",
       start: cursor,
       dur,
+      srcStart,
+      srcVisible: visible,
+      voiceNeeds,
       audioStart: cursor + LEAD_IN_S,
       words: hasAudio
         ? s.words && s.words.length
@@ -123,22 +146,42 @@ function drawBackground(ctx, W, H, st) {
 }
 
 // Dibuja la captura con efecto Ken Burns dentro del área de contenido.
-function drawSlideImage(ctx, img, area, st, localT, dur, alpha, transition, enterP) {
+function mediaSize(m) {
+  if (!m) return { w: 0, h: 0 };
+  // HTMLVideoElement usa videoWidth/videoHeight; ImageBitmap usa width/height.
+  return { w: m.videoWidth || m.width || 0, h: m.videoHeight || m.height || 0 };
+}
+
+function drawSlideImage(ctx, img, area, st, localT, dur, alpha, transition, enterP, isVideo = false, layout = {}) {
   if (alpha <= 0) return;
   const progress = clamp(localT / dur, 0, 1);
-  const zoom = 1 + 0.06 * progress;
-  const ratio = img ? img.width / img.height : 16 / 9;
+  const zoom = isVideo || !layout.motion ? 1 : 1 + 0.06 * progress; // zoom lento (Ken Burns): solo imágenes y si está activado
+  const sz = mediaSize(img);
+  const ratio = sz.w && sz.h ? sz.w / sz.h : 16 / 9;
+  const mode = layout.fit || "fit"; // fit: dentro del marco · fill: rellena el marco (recorta) · full: pantalla completa
+  const sc = Math.min(Math.max((layout.scale || 100) / 100, 0.3), 1.5);
   let w = area.w;
   let h = w / ratio;
-  if (h > area.h) {
+  if (mode === "fill") {
+    h = area.h;
+  } else if (h > area.h) {
     h = area.h;
     w = h * ratio;
   }
+  w *= sc;
+  h *= sc;
   let cx = area.x + area.w / 2;
   let cy = area.y + area.h / 2;
   let s = zoom;
   if (transition === "slide") cx += (1 - easeOut(enterP)) * 120;
   if (transition === "zoom") s *= 0.9 + 0.1 * easeOut(enterP);
+  // Elegante: entra con un leve acercamiento y subida suave; la saliente se aleja un poco.
+  if (transition === "elegant") {
+    const e = easeInOut(enterP);
+    s *= 0.94 + 0.06 * e;
+    cy += (1 - e) * area.h * 0.03;
+  }
+  if (transition === "elegant-out") s *= 1 + 0.035 * easeInOut(enterP);
 
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -147,15 +190,33 @@ function drawSlideImage(ctx, img, area, st, localT, dur, alpha, transition, ente
   ctx.shadowColor = "rgba(0,0,0,0.45)";
   ctx.shadowBlur = 40;
   ctx.shadowOffsetY = 14;
-  const pad = 10;
-  roundRect(ctx, -w / 2 - pad, -h / 2 - pad, w + pad * 2, h + pad * 2, 22);
-  ctx.fillStyle = st.frame;
-  ctx.fill();
+  const pad = mode === "full" ? 0 : 10;
+  if (pad) {
+    roundRect(ctx, -w / 2 - pad, -h / 2 - pad, w + pad * 2, h + pad * 2, 22);
+    ctx.fillStyle = st.frame;
+    ctx.fill();
+  }
   ctx.shadowColor = "transparent";
-  roundRect(ctx, -w / 2, -h / 2, w, h, 14);
+  roundRect(ctx, -w / 2, -h / 2, w, h, mode === "full" ? 0 : 14);
   ctx.clip();
-  if (img) ctx.drawImage(img, -w / 2, -h / 2, w, h);
-  else {
+  if (img && sz.w) {
+    try {
+      if (mode === "fill") {
+        const boxRatio = w / h;
+        let sw = sz.w;
+        let sh = sz.h;
+        if (sz.w / sz.h > boxRatio) sw = sz.h * boxRatio;
+        else sh = sz.w / boxRatio;
+        ctx.drawImage(img, (sz.w - sw) / 2, (sz.h - sh) / 2, sw, sh, -w / 2, -h / 2, w, h);
+      } else {
+        ctx.drawImage(img, -w / 2, -h / 2, w, h);
+      }
+    } catch {
+      // Video aún sin cuadro disponible: se deja el fondo oscuro
+      ctx.fillStyle = "#27272a";
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+    }
+  } else {
     ctx.fillStyle = "#27272a";
     ctx.fillRect(-w / 2, -h / 2, w, h);
   }
@@ -273,6 +334,7 @@ function drawEnd(ctx, W, H, st, title, p) {
  */
 export function drawFrame(ctx, t, timeline, assets, opts) {
   const { format, styleKey, endTitle } = opts;
+  const layout = { fit: opts.fit || "fit", scale: opts.scale || 100, motion: !!opts.motion };
   const { w: W, h: H } = FORMATS[format] || FORMATS.horizontal;
   const st = STYLES[styleKey] || STYLES.tech;
   const vertical = H > W;
@@ -281,10 +343,11 @@ export function drawFrame(ctx, t, timeline, assets, opts) {
 
   const marginX = W * 0.07;
   const top = H * (vertical ? 0.09 : 0.12);
-  const subBottom = H * (vertical ? 0.1 : 0.06);
-  const subFont = Math.round(Math.min(W, H) * (vertical ? 0.052 : 0.04));
-  const reservedBottom = vertical ? H * 0.28 : H * 0.2;
-  const area = { x: marginX, y: top, w: W - marginX * 2, h: H - top - reservedBottom };
+  const reservedBottom = vertical ? H * 0.1 : H * 0.07;
+  const area =
+    layout.fit === "full"
+      ? { x: 0, y: 0, w: W, h: H }
+      : { x: marginX, y: top, w: W - marginX * 2, h: H - top - reservedBottom };
 
   const items = timeline.items;
   if (!items.length || t >= timeline.endStart) {
@@ -296,12 +359,21 @@ export function drawFrame(ctx, t, timeline, assets, opts) {
   if (idx < 0) idx = 0;
   const it = items[idx];
   const local = t - it.start;
-  const enterP = clamp(local / FADE_S, 0, 1);
+  const elegant = opts.transition === "elegant";
+  // Sin transición: corte directo (enterP = 1 => no se dibuja la clip anterior).
+  const enterP = opts.transition === "none" ? 1 : clamp(local / (elegant ? ELEGANT_S : FADE_S), 0, 1);
 
   // Salida de la anterior bajo la actual durante el cruce.
   if (idx > 0 && enterP < 1) {
     const prev = items[idx - 1];
-    drawSlideImage(ctx, assets.images[idx - 1], area, st, prev.dur, prev.dur, 1, "fade", 1);
+    drawSlideImage(
+      ctx, assets.images[idx - 1], area, st, prev.dur, prev.dur,
+      elegant ? 1 - easeInOut(enterP) : 1,
+      elegant ? "elegant-out" : "fade",
+      elegant ? enterP : 1,
+      prev.kind === "video",
+      layout
+    );
   }
   drawSlideImage(
     ctx,
@@ -310,9 +382,11 @@ export function drawFrame(ctx, t, timeline, assets, opts) {
     st,
     local,
     it.dur,
-    easeOut(enterP),
-    st.transition,
-    enterP
+    elegant ? easeInOut(enterP) : easeOut(enterP),
+    elegant ? "elegant" : "fade",
+    enterP,
+    it.kind === "video",
+    layout
   );
 
   drawBadge(
@@ -324,10 +398,7 @@ export function drawFrame(ctx, t, timeline, assets, opts) {
     st
   );
 
-  const tAudioMs = (t - it.audioStart) * 1000;
-  if (tAudioMs >= -100) {
-    drawSubtitles(ctx, it.words, tAudioMs, W, H, st, subFont, subBottom);
-  }
+  // Subtítulos desactivados a propósito (la voz va sin texto en pantalla).
 }
 
 export function pickRecorderMime() {

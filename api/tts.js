@@ -98,7 +98,9 @@ module.exports = async (req, res) => {
     });
 
     const { audioStream, metadataStream } = tts.toStream(escapeXml(text), {
-      rate: Math.max(-0.5, Math.min(1, rate)),
+      // msedge-tts espera un multiplicador (1.0 = normal). `rate` llega como
+      // variación relativa: 0 = normal, 0.2 = +20 %, -0.2 = -20 %.
+      rate: 1 + Math.max(-0.5, Math.min(1, rate)),
     });
 
     const [audioChunks, meta] = await Promise.all([

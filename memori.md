@@ -95,6 +95,21 @@ Pendiente:
 
 ---
 
+## 4e. Video Studio rediseñado: lista de clips (21/12/2026, sin commit ni deploy)
+- `VideoStudio.jsx` reescrito: lista de clips (imágenes y videos) con nombre, tipo, duración, diálogo por clip, reordenar arrastrando (o con flechas), voz IA / audio propio por clip.
+- Videos se reproducen sin audio original (solo voz y música); si la voz dura más que el video, se congela el último cuadro. Imágenes: duración automática o manual.
+- `videoRenderer.js`: `buildTimeline` con `kind`, `mediaDurationS`, `manualDurationS`; sin Ken Burns en videos.
+- "Exportar video" = exportación rápida en navegador (MediaRecorder). HyperFrames sigue pendiente (4b).
+- Lista de clips compacta (nombre, tipo, duración); acepta imagen, video y audio. Diálogo/voz/duración manual en el panel "Clip seleccionado".
+- Línea de tiempo al inicio de la pantalla (pistas Clips/Voz/Música, cabezal, recorte por bordes, dividir, zoom, reordenar). Iconos: reproducir/pausar, volver al inicio, exportar; "Nuevo proyecto" en la misma línea.
+- Voz: velocidad por clip (-30 %..+60 %). BUG corregido: `msedge-tts` espera multiplicador (1.0 = normal); antes se mandaba 0 y salía a media velocidad (`api/tts.js` hace 1 + rate).
+- Opciones de proyecto: transición (sin / fundido simple / elegante), tamaño de imagen (ajustar / rellenar / pantalla completa + escala), zoom lento opcional (apagado). Subtítulos eliminados del render.
+- Kokoro probado: sin voces en español, descartado. Chatterbox: requiere GPU, no se usa (regla $0).
+- Pendiente: probar `/api/tts` en Vercel y `/api/video-script` con clave DeepSeek (local no la tiene); desplegar Video Studio (método copia limpia).
+- `vite build` OK.
+
+---
+
 ## 4b. PENDIENTE (pausado el 18/12/2026): Video Studio v2 con HyperFrames
 
 Idea del usuario: lista de clips (imágenes **y videos**) con nombre, tipo y duración; campo de diálogo por clip; reordenar arrastrando; botón "crear video completo con HyperFrames".
