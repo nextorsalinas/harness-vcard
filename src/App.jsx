@@ -12,6 +12,7 @@ import RagEmbedChat from './components/RagEmbedChat';
 import VcfGenerator from './components/VcfGenerator';
 import NesCodeSandbox from './components/NesCodeSandbox';
 import PythonNotebook from './components/PythonNotebook';
+import VideoStudio from './components/VideoStudio';
 import Login from './components/Login';
 
 const MainLayout = ({ onLogout }) => {
@@ -41,6 +42,7 @@ const MainLayout = ({ onLogout }) => {
           <Route path="/vcf" element={<VcfGenerator />} />
           <Route path="/sandbox" element={<NesCodeSandbox />} />
           <Route path="/notebook" element={<PythonNotebook />} />
+          <Route path="/video" element={<VideoStudio />} />
         </Routes>
       </main>
     </div>

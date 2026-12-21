@@ -11,6 +11,7 @@ import {
   Contact,
   Terminal,
   BookOpen,
+  Video,
   LogOut,
 } from 'lucide-react';
 
@@ -25,6 +26,7 @@ const RAIL_ITEMS = [
   { to: '/cheques', icon: CreditCard, title: 'Generador Cheques' },
   { to: '/sandbox', icon: Terminal, title: 'NesCode Sandbox' },
   { to: '/notebook', icon: BookOpen, title: 'Python Notebook' },
+  { to: '/video', icon: Video, title: 'Video Studio' },
 ];
 
 const Inicio = ({ onLogout }) => {
