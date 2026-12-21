@@ -38,7 +38,7 @@ const MainLayout = ({ onLogout, role }) => {
             <Route path="/folios" element={<Folios />} />
             <Route path="/notebook" element={<PythonNotebook />} />
             <Route path="/video" element={<VideoStudio />} />
-            <Route path="*" element={<Navigate to="/folios" replace />} />
+            <Route path="*" element={<Navigate to="/video" replace />} />
           </Routes>
         ) : (
         <Routes>
