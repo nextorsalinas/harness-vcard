@@ -306,8 +306,55 @@ const CodeResultArtifact = ({ artifact }) => {
   );
 };
 
+// Archivo generado por un agente (Excel, PDF, PowerPoint): se descarga desde el navegador.
+const FileArtifact = ({ artifact }) => {
+  const ext = (artifact.filename || "").split(".").pop().toUpperCase();
+  const sizeKb = artifact.size ? Math.max(1, Math.round(artifact.size / 1024)) : null;
+
+  const handleDownload = () => {
+    const bin = atob(artifact.base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: artifact.mime }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = artifact.filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  };
+
+  return (
+    <div className="col-span-full flex items-center justify-between gap-3 bg-[#1C1C1F] border border-[#2E2E32] rounded-xl px-3.5 py-2.5">
+      <div className="min-w-0">
+        <div className="text-xs font-medium text-[#F4F4F5] truncate">
+          {artifact.filename}
+        </div>
+        <div className="text-[11px] text-[#71717A]">
+          {ext}
+          {sizeKb ? ` · ${sizeKb} KB` : ""}
+        </div>
+      </div>
+      {artifact.base64 ? (
+        <button
+          type="button"
+          onClick={handleDownload}
+          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Descargar
+        </button>
+      ) : (
+        <span className="text-[11px] text-[#71717A]">
+          Ya no disponible: vuelve a generarlo
+        </span>
+      )}
+    </div>
+  );
+};
+
 const STORAGE_KEY = "arnes_conversations_v1";
 const ACTIVE_KEY = "arnes_active_conversation_v1";
+const AGENT_KEY = "arnes_selected_agent_v1";
 
 const loadConversations = () => {
   try {
@@ -321,7 +368,21 @@ const loadConversations = () => {
 
 const saveConversations = (list) => {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    // Los archivos generados (base64) pesan mucho: no se guardan al recargar.
+    const light = list.map((c) => ({
+      ...c,
+      messages: (c.messages || []).map((m) =>
+        m.artifacts?.some((a) => a.type === "file")
+          ? {
+              ...m,
+              artifacts: m.artifacts.map((a) =>
+                a.type === "file" ? { ...a, base64: undefined } : a
+              ),
+            }
+          : m
+      ),
+    }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(light));
   } catch {
     // Ignore storage quota errors
   }
@@ -361,9 +422,41 @@ const AiHarness = () => {
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef(null);
 
+  // Agentes disponibles según el rol de la sesión (el servidor decide cuáles).
+  const [agents, setAgents] = useState([]);
+  const [selectedAgentId, setSelectedAgentId] = useState(
+    () => localStorage.getItem(AGENT_KEY) || ""
+  );
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/auth")
+      .then((r) => r.json())
+      .then((d) => {
+        if (alive && Array.isArray(d.agents)) setAgents(d.agents);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const activeConversation =
     conversations.find((c) => c.id === activeId) || null;
   const messages = activeConversation?.messages || [];
+  // Una sesión conserva el agente con el que empezó; una nueva usa el seleccionado.
+  const currentAgentId = activeConversation
+    ? activeConversation.agentId || ""
+    : agents.some((a) => a.id === selectedAgentId)
+    ? selectedAgentId
+    : "";
+  const currentAgent = agents.find((a) => a.id === currentAgentId) || null;
+
+  const handleSelectAgent = (id) => {
+    setSelectedAgentId(id);
+    if (id) localStorage.setItem(AGENT_KEY, id);
+    else localStorage.removeItem(AGENT_KEY);
+  };
 
   useEffect(() => {
     saveConversations(conversations);
@@ -397,7 +490,12 @@ const AiHarness = () => {
     }
   };
 
-  const upsertConversationMessages = (convId, nextMessages, firstUserText) => {
+  const upsertConversationMessages = (
+    convId,
+    nextMessages,
+    firstUserText,
+    agentIdForNew = ""
+  ) => {
     setConversations((prev) => {
       const exists = prev.some((c) => c.id === convId);
       if (exists) {
@@ -421,6 +519,7 @@ const AiHarness = () => {
         title: makeTitle(firstUserText),
         messages: nextMessages,
         updatedAt: Date.now(),
+        agentId: agentIdForNew || undefined,
       };
       return [created, ...prev];
     });
@@ -435,7 +534,7 @@ const AiHarness = () => {
 
     const userMsg = { role: "user", content };
     const nextMessages = [...messages, userMsg];
-    upsertConversationMessages(convId, nextMessages, content);
+    upsertConversationMessages(convId, nextMessages, content, currentAgentId);
 
     if (!textOverride) setInput("");
     setLoading(true);
@@ -447,6 +546,7 @@ const AiHarness = () => {
         body: JSON.stringify({
           messages: nextMessages.map((m) => ({ role: m.role, content: m.content })),
           apiKey: apiKey || undefined,
+          agentId: currentAgentId || undefined,
         }),
       });
 
@@ -606,14 +706,39 @@ const AiHarness = () => {
               </span>
             </div>
 
-            {hasMessages && (
-              <button
-                onClick={handleNewSession}
-                className="text-xs text-[#A1A1AA] hover:text-white transition-colors"
-              >
-                Nueva sesión
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              {/* Selector de agente: solo aparece si la sesión tiene agentes habilitados */}
+              {agents.length > 0 &&
+                (hasMessages ? (
+                  currentAgent && (
+                    <span className="text-[11px] px-2.5 py-1 rounded-full bg-[#1C1C1F] border border-[#2E2E32] text-[#A1A1AA]">
+                      {currentAgent.name}
+                    </span>
+                  )
+                ) : (
+                  <select
+                    value={currentAgentId}
+                    onChange={(e) => handleSelectAgent(e.target.value)}
+                    className="text-xs bg-[#1C1C1F] text-[#E4E4E7] border border-[#2E2E32] rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-[#52525B]"
+                    title="Agente"
+                  >
+                    <option value="">Asistente Arnes</option>
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                ))}
+              {hasMessages && (
+                <button
+                  onClick={handleNewSession}
+                  className="text-xs text-[#A1A1AA] hover:text-white transition-colors"
+                >
+                  Nueva sesión
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Panel opcional de clave */}
@@ -688,6 +813,8 @@ const AiHarness = () => {
                           <AccessCardArtifact key={i} artifact={art} />
                         ) : art.type === "vcf" && art.vcfContent ? (
                           <VcfArtifact key={i} artifact={art} />
+                        ) : art.type === "file" ? (
+                          <FileArtifact key={i} artifact={art} />
                         ) : art.type === "code_result" ? (
                           <CodeResultArtifact key={i} artifact={art} />
                         ) : (

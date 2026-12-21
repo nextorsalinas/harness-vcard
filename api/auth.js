@@ -3,8 +3,10 @@ const {
   SESSION_TTL_MS,
   signToken,
   verifyAuth,
+  getRole,
   safeEqualPassword,
 } = require("./_auth");
+const { listAgentsForRole } = require("./_agents");
 
 module.exports = async function handler(req, res) {
   const isProd = process.env.NODE_ENV === "production" || process.env.VERCEL === "1";
@@ -12,9 +14,12 @@ module.exports = async function handler(req, res) {
 
   if (req.method === "GET") {
     const authenticated = verifyAuth(req);
+    const role = authenticated ? getRole(req) : null;
     return res.status(200).json({
       authenticated,
       configured: Boolean(process.env.ARNES_ACCESS_PASSWORD),
+      role,
+      agents: authenticated ? listAgentsForRole(role) : [],
     });
   }
 
@@ -27,12 +32,16 @@ module.exports = async function handler(req, res) {
     }
 
     const { password = "" } = req.body || {};
-    if (!safeEqualPassword(password, expected)) {
+    // Contraseña de administrador (opcional): da acceso a los agentes con datos corporativos.
+    const adminPassword = process.env.ARNES_ADMIN_PASSWORD;
+    const isAdmin = Boolean(adminPassword) && safeEqualPassword(password, adminPassword);
+    if (!isAdmin && !safeEqualPassword(password, expected)) {
       return res.status(401).json({ error: "Contraseña incorrecta." });
     }
 
     const token = signToken({
-      sub: "arnes-user",
+      sub: isAdmin ? "arnes-admin" : "arnes-user",
+      role: isAdmin ? "admin" : "user",
       exp: Date.now() + SESSION_TTL_MS,
     });
 

@@ -1,5 +1,7 @@
 const { getOpenAITools, executeTool } = require("./tools");
-const { verifyAuth } = require("./_auth");
+const { verifyAuth, getRole } = require("./_auth");
+const { getAgent } = require("./_agents");
+const { toOpenAITools, executeAgentTool } = require("./_agent-tools");
 
 const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
 
@@ -32,7 +34,23 @@ module.exports = async function handler(req, res) {
     return res.status(401).json({ error: "No autorizado. Inicia sesión." });
   }
 
-  const { messages = [], apiKey: clientApiKey, model = "deepseek-chat" } = req.body || {};
+  const { messages = [], apiKey: clientApiKey, agentId = null } = req.body || {};
+  let { model = "deepseek-chat" } = req.body || {};
+
+  // Agente especializado (opcional). Los que manejan datos corporativos exigen rol admin.
+  let agent = null;
+  if (agentId) {
+    agent = getAgent(agentId);
+    if (!agent) {
+      return res.status(400).json({ error: "Agente no encontrado." });
+    }
+    if (agent.role === "admin" && getRole(req) !== "admin") {
+      return res.status(403).json({
+        error: "Este agente requiere la contraseña de administrador.",
+      });
+    }
+    model = agent.model || model;
+  }
   const apiKey = process.env.DEEPSEEK_API_KEY || clientApiKey;
 
   if (!apiKey) {
@@ -43,16 +61,18 @@ module.exports = async function handler(req, res) {
   }
 
   const conversation = [
-    { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: agent ? agent.systemPrompt : SYSTEM_PROMPT },
     ...messages.map((m) => ({ role: m.role, content: m.content })),
   ];
 
-  const tools = getOpenAITools();
+  const tools = agent ? toOpenAITools() : getOpenAITools();
+  const runTool = agent ? executeAgentTool : executeTool;
+  const maxSteps = agent?.maxSteps || 5;
   const toolEvents = [];
   const artifacts = [];
 
   try {
-    for (let step = 0; step < 5; step++) {
+    for (let step = 0; step < maxSteps; step++) {
       const response = await fetch(DEEPSEEK_ENDPOINT, {
         method: "POST",
         headers: {
@@ -100,7 +120,7 @@ module.exports = async function handler(req, res) {
           parsedArgs = {};
         }
 
-        const result = await executeTool(fnName, parsedArgs);
+        const result = await runTool(fnName, parsedArgs);
         if (result && result.artifact) {
           artifacts.push(result.artifact);
         }
@@ -110,7 +130,11 @@ module.exports = async function handler(req, res) {
         if (sanitizedForModel.qrDataUrl) {
           sanitizedForModel.qrDataUrl = "[QR PNG generado y mostrado al usuario]";
         }
-        if (sanitizedForModel.artifact) {
+        if (sanitizedForModel.artifact?.type === "file") {
+          // Archivos generados (Excel/PDF/PPTX): el contenido solo viaja al navegador.
+          const { title, filename, size } = sanitizedForModel.artifact;
+          sanitizedForModel.artifact = { type: "file", title, filename, size };
+        } else if (sanitizedForModel.artifact) {
           sanitizedForModel.artifact = {
             ...sanitizedForModel.artifact,
             imageDataUrl: "[QR PNG generado]",

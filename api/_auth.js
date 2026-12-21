@@ -57,20 +57,32 @@ function parseCookies(cookieHeader = "") {
   return out;
 }
 
-function verifyAuth(req) {
+// Devuelve el contenido de la sesión válida (con su rol) o null.
+function getSession(req) {
   if (!process.env.ARNES_ACCESS_PASSWORD) {
-    return false;
+    return null;
   }
   const cookies = parseCookies(req.headers?.cookie || "");
-  const cookieToken = cookies[COOKIE_NAME];
-  if (verifyToken(cookieToken)) return true;
+  const fromCookie = verifyToken(cookies[COOKIE_NAME]);
+  if (fromCookie) return fromCookie;
 
   const authHeader = req.headers?.authorization || "";
   if (authHeader.startsWith("Bearer ")) {
-    const bearer = authHeader.slice(7).trim();
-    if (verifyToken(bearer)) return true;
+    const fromBearer = verifyToken(authHeader.slice(7).trim());
+    if (fromBearer) return fromBearer;
   }
-  return false;
+  return null;
+}
+
+function verifyAuth(req) {
+  return Boolean(getSession(req));
+}
+
+// "admin" solo si la sesión se creó con ARNES_ADMIN_PASSWORD; si no, "user".
+function getRole(req) {
+  const s = getSession(req);
+  if (!s) return null;
+  return s.role === "admin" ? "admin" : "user";
 }
 
 function safeEqualPassword(input, expected) {
@@ -85,5 +97,7 @@ module.exports = {
   SESSION_TTL_MS,
   signToken,
   verifyAuth,
+  getSession,
+  getRole,
   safeEqualPassword,
 };
