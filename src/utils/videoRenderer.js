@@ -313,6 +313,8 @@ function drawSubtitles(ctx, words, tInAudioMs, W, H, st, fontSize, bottom) {
 }
 
 function drawEnd(ctx, W, H, st, title, p) {
+  // Sin texto de pantalla final: queda solo el fondo, limpio.
+  if (!String(title || "").trim()) return;
   ctx.save();
   ctx.globalAlpha = clamp(p, 0, 1);
   ctx.fillStyle = st.text;
@@ -320,7 +322,7 @@ function drawEnd(ctx, W, H, st, title, p) {
   ctx.textBaseline = "middle";
   const size = Math.round(Math.min(W, H) * 0.12);
   ctx.font = `${st.weight} ${size}px ${st.font}`;
-  ctx.fillText(title || "Gracias", W / 2, H / 2);
+  ctx.fillText(title, W / 2, H / 2);
   ctx.fillStyle = st.accent;
   const barW = Math.min(W * 0.2, 320);
   roundRect(ctx, W / 2 - barW / 2, H / 2 + size * 0.75, barW, 8, 4);

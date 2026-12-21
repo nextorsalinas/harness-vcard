@@ -153,6 +153,7 @@ function seekVideo(v, time) {
 }
 
 const TRACK_LABEL_W = 64;
+const MIN_TIMELINE_S = 20;
 
 // Línea de tiempo: regla, cabezal, pista de clips (recortables y reordenables),
 // pista de voz y pista de música.
@@ -175,13 +176,15 @@ const Timeline = ({
 }) => {
   const pps = zoom;
   const total = timeline.total;
-  const width = Math.max(320, Math.ceil(total * pps) + 60);
+  // La línea de tiempo siempre muestra al menos 20 s, aunque no haya clips.
+  const span = Math.max(total, MIN_TIMELINE_S);
+  const width = Math.max(320, Math.ceil(span * pps) + 60);
   const scrollRef = useRef(null);
   const innerRef = useRef(null);
   const [trimming, setTrimming] = useState(false);
   const step = pps >= 100 ? 1 : pps >= 50 ? 2 : pps >= 25 ? 5 : 10;
   const ticks = [];
-  for (let t = 0; t <= total; t += step) ticks.push(t);
+  for (let t = 0; t <= span; t += step) ticks.push(t);
 
   const timeFromX = (clientX) => {
     const r = innerRef.current.getBoundingClientRect();
@@ -1330,11 +1333,6 @@ const VideoStudio = () => {
               className="absolute inset-0 m-auto rounded"
               style={{ maxWidth: "100%", maxHeight: "100%" }}
             />
-            {!clips.length && (
-              <div className="absolute inset-0 flex items-center justify-center text-sm text-zinc-500 pointer-events-none">
-                La vista previa aparecerá aquí
-              </div>
-            )}
           </div>
 
               <div className="rounded-lg border border-cyan-900/60 bg-[#101a1e] px-3 py-2 flex flex-wrap items-center gap-2">

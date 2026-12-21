@@ -11,7 +11,7 @@ export const EMPTY_PROJECT = {
   style: "tech",
   voice: "es-MX-JorgeNeural",
   topic: "",
-  endTitle: "Gracias",
+  endTitle: "",
   music: null, // { name, blob }
   musicVolume: 0.15,
 };
