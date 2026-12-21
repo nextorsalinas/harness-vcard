@@ -4,6 +4,29 @@ Documento de continuidad para retomar el desarrollo exactamente donde quedó la 
 
 ---
 
+## 0. LEER PRIMERO — Estado al 21/12/2026 y cómo continuar (Antigravity u otro agente)
+
+**Dónde quedamos:** todo lo trabajado está en `main`, commiteado, desplegado en https://arnes-two.vercel.app y respaldado en GitHub (`nextorsalinas/harness-vcard`). No hay trabajo a medias. El último commit local puede ir un paso por delante de GitHub (el push lo hace el usuario). Detalle de cada módulo en las secciones 4a–4h.
+
+**Reglas que no se rompen**
+- Todo a **$0/mes** (planes gratuitos). No proponer servicios de pago sin preguntar.
+- **Nunca** escribir, imprimir ni commitear secretos (`.env*`, `deepssek.txt`, tokens, contraseñas de Vercel/Superset/n8n). Pedir al usuario que los ponga en Vercel (Settings → Environment Variables).
+- Roles de acceso: `admin` / `creator` / `user` (ver 4f). `creator` solo ve QR, Notebook, Video Studio y Primas; el agente RuBi Cheques es solo `admin`.
+- Windows + PowerShell 5.1: encadenar con `;`. `npx` no funciona en este equipo: usar `node node_modules\vite\bin\vite.js build` para compilar. No hay eslint.
+- Despliegue: copia limpia del HEAD en `C:\Users\nsalinas\scratch\arnes-deploy-notebook` y `vercel --prod --yes` (ver 4h). El push a GitHub lo hace el usuario desde su terminal.
+- Archivos sin seguimiento a propósito (no commitear): `Captura de pantalla 2026-12-11 164405.png`, `arneslogo.jpeg`, `isotipo.jpeg`.
+- No iniciar servidores locales sin que el usuario lo pida; detener los que se inicien.
+
+**Pendientes, por prioridad**
+1. Seguridad: rotar la clave de DeepSeek pegada en el chat y la de `deepssek.txt`; quitar `NODE_TLS_REJECT_UNAUTHORIZED=0` del equipo; despublicar el flujo n8n "Incidencias OTC" (webhook público, ya reemplazado por `/primas`).
+2. Verificar en vivo: guion con IA de Video Studio (usa `DEEPSEEK_API_KEY` de Vercel), PDF/PowerPoint del agente RuBi Cheques, gráficos matplotlib del Notebook, cifras de Superset vs Dashboard 3.
+3. Decisión abierta: HyperFrames como servidor de renderizado para videos largos (ver 4b; falta definir hosting sin costo). Oracle: el usuario evalúa activar su plan; la VM `163.192.152.225` estaba caída y `api/sandbox.js` (NesCode) depende de ella.
+4. Mejoras posibles de Primas Dominicales: formato condicional no se lee (solo relleno de celda); si algún archivo cambia la estructura (meses en fila 2, días en filas 3-4, datos desde la fila 5) hay que ajustar `src/utils/primasDominicales.js`.
+
+**Cómo retomar:** leer esta sección y la 4a–4h; `git log --oneline -15`; compilar con el comando de arriba antes y después de cada cambio; actualizar este archivo al terminar y hacer commit en una rama nueva o en `main` si el usuario lo pide.
+
+---
+
 ## 1. Información General del Entorno y Despliegue
 - **Workspace:** `c:\Users\nsalinas\Documents\nuevos\plantilla\cheques-digitales`
 - **Repositorio GitHub:** `nextorsalinas/harness-vcard` (rama `main`, último commit local: `c4e0ea2`)
