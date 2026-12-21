@@ -239,11 +239,20 @@ const Timeline = ({
   }, [headT, playing, pps]);
 
   const rowStyle = { height: 35 }; // 30 % más bajo que antes (50 px)
-  const label = "absolute left-0 top-0 bottom-0 flex items-center px-2 text-[10px] uppercase tracking-wide text-zinc-500 bg-[#101012] z-10 border-r border-[#232326]";
+  const label = "absolute left-0 top-0 bottom-0 flex items-center px-2 text-[11px] font-semibold uppercase tracking-wide text-cyan-300 bg-[#101012] z-10 border-r border-[#232326]";
 
   return (
     <div className="rounded-lg border border-[#232326] bg-[#101012] overflow-hidden">
-      <div ref={scrollRef} className="overflow-x-auto relative">
+      <div
+        ref={scrollRef}
+        className="overflow-x-auto no-scrollbar relative"
+        onWheel={(e) => {
+          // Con zoom, la rueda del ratón desplaza la línea de tiempo en horizontal (sin barra visible).
+          if (zoom > 100 && scrollRef.current && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            scrollRef.current.scrollLeft += e.deltaY;
+          }
+        }}
+      >
         <div style={{ width: width + TRACK_LABEL_W }} className="relative">
           {/* Regla */}
           <div className="relative h-6 border-b border-[#232326] cursor-pointer select-none" style={{ marginLeft: TRACK_LABEL_W }} onPointerDown={startScrub}>
@@ -1240,7 +1249,7 @@ const VideoStudio = () => {
             </label>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+          <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-2">
 
           {/* Lista de clips: solo nombre, tipo y duración */}
           <div className="rounded-lg border border-[#232326] bg-[#141416] divide-y divide-[#1f1f23] overflow-hidden">
@@ -1404,7 +1413,7 @@ const VideoStudio = () => {
         </div>
 
         {/* ---------- Panel 3: formato, estilo y ajustes ---------- */}
-        <div className="rounded-xl border border-[#232326] bg-[#101012] p-3 flex flex-col gap-2.5 lg:min-h-0 overflow-y-auto">
+        <div className="rounded-xl border border-[#232326] bg-[#101012] p-3 flex flex-col gap-2.5 lg:min-h-0 overflow-y-auto no-scrollbar">
           <div className="rounded-lg border border-[#232326] bg-[#141416] p-3 space-y-3">
             <div className="flex flex-wrap gap-4">
               <div>
