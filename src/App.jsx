@@ -13,6 +13,7 @@ import VcfGenerator from './components/VcfGenerator';
 import NesCodeSandbox from './components/NesCodeSandbox';
 import PythonNotebook from './components/PythonNotebook';
 import VideoStudio from './components/VideoStudio';
+import PrimasDominicales from './components/PrimasDominicales';
 import Login from './components/Login';
 
 const MainLayout = ({ onLogout, role }) => {
@@ -38,6 +39,7 @@ const MainLayout = ({ onLogout, role }) => {
             <Route path="/folios" element={<Folios />} />
             <Route path="/notebook" element={<PythonNotebook />} />
             <Route path="/video" element={<VideoStudio />} />
+            <Route path="/primas" element={<PrimasDominicales />} />
             <Route path="*" element={<Navigate to="/video" replace />} />
           </Routes>
         ) : (
@@ -54,6 +56,11 @@ const MainLayout = ({ onLogout, role }) => {
           <Route path="/sandbox" element={<NesCodeSandbox />} />
           <Route path="/notebook" element={<PythonNotebook />} />
           <Route path="/video" element={<VideoStudio />} />
+          {/* Primas Dominicales: solo admin (y creator, en el bloque de arriba) */}
+          <Route
+            path="/primas"
+            element={role === 'admin' ? <PrimasDominicales /> : <Navigate to="/" replace />}
+          />
         </Routes>
         )}
       </main>

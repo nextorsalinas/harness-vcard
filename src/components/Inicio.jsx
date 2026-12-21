@@ -12,6 +12,7 @@ import {
   Terminal,
   BookOpen,
   Video,
+  FileSpreadsheet,
   LogOut,
 } from 'lucide-react';
 
@@ -27,15 +28,22 @@ const RAIL_ITEMS = [
   { to: '/sandbox', icon: Terminal, title: 'NesCode Sandbox' },
   { to: '/notebook', icon: BookOpen, title: 'Python Notebook' },
   { to: '/video', icon: Video, title: 'Video Studio' },
+  { to: '/primas', icon: FileSpreadsheet, title: 'Primas Dominicales' },
 ];
 
 // Rutas disponibles para el rol "creator".
-const CREATOR_ROUTES = ['/folios', '/notebook', '/video'];
+const CREATOR_ROUTES = ['/folios', '/notebook', '/video', '/primas'];
+// Rutas que solo ven admin y creator.
+const RESTRICTED_ROUTES = ['/primas'];
 
 const Inicio = ({ onLogout, role }) => {
   const location = useLocation();
   const items =
-    role === 'creator' ? RAIL_ITEMS.filter((i) => CREATOR_ROUTES.includes(i.to)) : RAIL_ITEMS;
+    role === 'creator'
+      ? RAIL_ITEMS.filter((i) => CREATOR_ROUTES.includes(i.to))
+      : role === 'admin'
+        ? RAIL_ITEMS
+        : RAIL_ITEMS.filter((i) => !RESTRICTED_ROUTES.includes(i.to));
 
   return (
     <nav
