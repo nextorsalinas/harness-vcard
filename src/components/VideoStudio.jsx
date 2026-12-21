@@ -174,15 +174,26 @@ const Timeline = ({
   onDragStart,
   onDragEnd,
 }) => {
-  const pps = zoom;
   const total = timeline.total;
   // La línea de tiempo siempre muestra al menos 20 s, aunque no haya clips.
   const span = Math.max(total, MIN_TIMELINE_S);
-  const width = Math.max(320, Math.ceil(span * pps) + 60);
   const scrollRef = useRef(null);
   const innerRef = useRef(null);
   const [trimming, setTrimming] = useState(false);
-  const step = pps >= 100 ? 1 : pps >= 50 ? 2 : pps >= 25 ? 5 : 10;
+  // Ancho disponible: con zoom 100 % todo el tramo (mín. 20 s) ocupa exactamente el ancho de la línea.
+  const [cw, setCw] = useState(900);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const ro = new ResizeObserver(() => setCw(el.clientWidth));
+    ro.observe(el);
+    setCw(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const fitPps = Math.max(4, (cw - TRACK_LABEL_W - 2) / span);
+  const pps = fitPps * (zoom / 100);
+  const width = Math.ceil(span * pps);
+  const step = [1, 2, 5, 10, 15, 30, 60, 120].find((s) => s * pps >= 56) || 120;
   const ticks = [];
   for (let t = 0; t <= span; t += step) ticks.push(t);
 
@@ -233,7 +244,7 @@ const Timeline = ({
   return (
     <div className="rounded-lg border border-[#232326] bg-[#101012] overflow-hidden">
       <div ref={scrollRef} className="overflow-x-auto relative">
-        <div style={{ width: width + TRACK_LABEL_W, minWidth: "100%" }} className="relative">
+        <div style={{ width: width + TRACK_LABEL_W }} className="relative">
           {/* Regla */}
           <div className="relative h-6 border-b border-[#232326] cursor-pointer select-none" style={{ marginLeft: TRACK_LABEL_W }} onPointerDown={startScrub}>
             {ticks.map((t) => (
@@ -395,7 +406,7 @@ const VideoStudio = () => {
   const [mode, setMode] = useState("idle"); // idle | playing | exporting
   const [progress, setProgress] = useState(0);
   const [headT, setHeadT] = useState(0.8);
-  const [zoom, setZoom] = useState(50); // píxeles por segundo en la línea de tiempo
+  const [zoom, setZoom] = useState(100); // % de zoom: 100 = la línea de tiempo se ajusta al ancho disponible
   const headRef = useRef(0.8);
   const [paused, setPaused] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -446,7 +457,9 @@ const VideoStudio = () => {
     loadVideoProject().then((p) => {
       if (!alive) return;
       const slides = p.slides.map(normalizeClip);
-      setProject({ ...p, slides });
+      // Versión 2: la pantalla final vacía es el valor por defecto (se limpia el "Gracias" antiguo).
+      const migrated = p.endTitleV >= 2 ? p : { ...p, endTitle: p.endTitle === "Gracias" ? "" : p.endTitle, endTitleV: 2 };
+      setProject({ ...migrated, slides });
       setSelectedId(slides[0]?.id || null);
       setLoaded(true);
     });
@@ -1117,7 +1130,7 @@ const VideoStudio = () => {
             </button>
             <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400">
               Zoom
-              <input type="range" min="15" max="160" value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="w-24" />
+              <input type="range" min="100" max="800" step="10" value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="w-24" />
             </label>
             <span className="text-xs text-zinc-500">
               {fmtDur(totalSecs)} · {clips.length} clip(s)
