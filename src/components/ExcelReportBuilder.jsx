@@ -32,6 +32,145 @@ import { runExcelReportPython } from "../utils/excelReportEngine";
 
 const CHART_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"];
 
+function hashShort(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+const EMAIL_COL_RE = /\b(e-?mail|correo|email_address)\b/i;
+const EMAIL_VAL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE_COL_RE = /(\btel[eé]fono|\btel\b|\bcel(ular)?\b|\bphone\b|\bwhatsapp\b|\bm[oó]vil\b)/i;
+const NAME_COL_RE = /(\bnombre(_completo|_cliente|_m[eé]dico|_paciente|_empleado|_contacto|_titular)?\b|\bm[eé]dico\b|\bpaciente\b|\bcliente\b|\bcontacto\b|\bgerente\b|\brepresentante\b|\bempleado\b|\bvendedor\b|\bdoctor\b|\bbeneficiario\b|\btitular\b)/i;
+const NON_PERSON_NAME_RE = /nombre[_\s-]*(producto|archivo|hoja|empresa|farmacia|sucursal|regi[oó]n|distrito|categor[ií]a|marca|linea|l[ií]nea|campa[ñn]a|proyecto|tabla)/i;
+const ID_ADDR_COL_RE = /(\brfc\b|\bcurp\b|\bnss\b|\bdirecci[oó]n\b|\bdomicilio\b)/i;
+
+function classifyPiiColumn(colName) {
+  const k = String(colName || "").trim();
+  if (!k) return null;
+  if (EMAIL_COL_RE.test(k)) return "email";
+  if (PHONE_COL_RE.test(k)) return "phone";
+  if (ID_ADDR_COL_RE.test(k)) return "id";
+  if (NAME_COL_RE.test(k) && !NON_PERSON_NAME_RE.test(k)) return "name";
+  return null;
+}
+
+function maskPiiValue(colKind, rawVal) {
+  if (rawVal === "" || rawVal === null || rawVal === undefined) return null;
+  const s = String(rawVal).trim();
+  if (!s) return null;
+
+  if (colKind === "email" || EMAIL_VAL_RE.test(s)) {
+    if (/^u_[0-9a-f]{8}@anon\.local$/i.test(s)) return null;
+    return `u_${hashShort(s.toLowerCase())}@anon.local`;
+  }
+  if (colKind === "phone") {
+    if (/^tel_[0-9a-f]{8}$/i.test(s)) return null;
+    const digits = s.replace(/\D+/g, "");
+    const norm = digits.length >= 10 ? digits.slice(-10) : digits || s;
+    return `tel_${hashShort(norm)}`;
+  }
+  if (colKind === "id") {
+    if (/^id_[0-9a-f]{8}$/i.test(s)) return null;
+    return `id_${hashShort(s.toUpperCase().replace(/\s+/g, ""))}`;
+  }
+  if (colKind === "name") {
+    if (/^[A-Z0-9.]+_[0-9a-f]{6}$/i.test(s)) return null;
+    const norm = s
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const init = norm
+      .split(" ")
+      .filter(Boolean)
+      .slice(0, 4)
+      .map((w) => (w[0] || "").toUpperCase())
+      .join(".");
+    return `${init || "X"}_${hashShort(norm).slice(0, 6)}`;
+  }
+  return null;
+}
+
+function anonymizeFileBuffer(fileName, rawBytes) {
+  const isCsv = /\.csv$/i.test(fileName);
+  const wb = XLSX.read(rawBytes, { type: "array", cellDates: true });
+  const maskedColsSet = new Set();
+
+  for (const sheetName of wb.SheetNames) {
+    const ws = wb.Sheets[sheetName];
+    if (!ws || !ws["!ref"]) continue;
+    const range = XLSX.utils.decode_range(ws["!ref"]);
+
+    // Detectar fila de encabezados dentro de las primeras 10 filas
+    let headerRow = range.s.r;
+    let bestCount = -1;
+    const maxScanRow = Math.min(range.e.r, range.s.r + 10);
+    for (let r = range.s.r; r <= maxScanRow; r++) {
+      let count = 0;
+      for (let c = range.s.c; c <= range.e.c; c++) {
+        const cell = ws[XLSX.utils.encode_cell({ r, c })];
+        if (cell && cell.v !== undefined && cell.v !== null && String(cell.v).trim() !== "") {
+          count += 1;
+        }
+      }
+      if (count > bestCount) {
+        bestCount = count;
+        headerRow = r;
+      }
+    }
+
+    const colKinds = {};
+    const colNames = {};
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const hCell = ws[XLSX.utils.encode_cell({ r: headerRow, c })];
+      const hName = hCell && hCell.v !== undefined && hCell.v !== null ? String(hCell.v).trim() : "";
+      colNames[c] = hName;
+      colKinds[c] = classifyPiiColumn(hName);
+    }
+
+    for (let r = headerRow + 1; r <= range.e.r; r++) {
+      for (let c = range.s.c; c <= range.e.c; c++) {
+        const addr = XLSX.utils.encode_cell({ r, c });
+        const cell = ws[addr];
+        if (!cell || cell.v === undefined || cell.v === null || cell.v === "") continue;
+        const masked = maskPiiValue(colKinds[c], cell.v);
+        if (masked !== null) {
+          cell.t = "s";
+          cell.v = masked;
+          delete cell.w;
+          delete cell.f;
+          if (colNames[c]) maskedColsSet.add(colNames[c]);
+        }
+      }
+    }
+  }
+
+  let bytes;
+  if (isCsv) {
+    const firstSheet = wb.Sheets[wb.SheetNames[0]];
+    const csvStr = firstSheet ? XLSX.utils.sheet_to_csv(firstSheet) : "";
+    bytes = new TextEncoder().encode(csvStr);
+  } else {
+    const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+    bytes = out instanceof Uint8Array ? out : new Uint8Array(out);
+  }
+  return { bytes, maskedCols: Array.from(maskedColsSet) };
+}
+
+function humanizePythonError(raw) {
+  const msg = String(raw || "");
+  const keyMatch = msg.match(/KeyError:\s*['"]?([^'"\n]+)['"]?/);
+  if (keyMatch) return `No encontré la columna '${keyMatch[1]}'. Verifica si fue renombrada o no existe en el archivo.`;
+  if (/MemoryError/i.test(msg)) return "El archivo supera la memoria disponible en el navegador. Intenta filtrar o dividir el archivo.";
+  if (/ValueError/i.test(msg)) return `Formato de dato o fecha inválido al procesar: ${msg.split("\n").pop()}`;
+  return msg || "Error procesando el reporte.";
+}
+
 function profileSheet(rows, columns) {
   const total = rows.length;
   let totalNulls = 0;
@@ -39,8 +178,10 @@ function profileSheet(rows, columns) {
   const colProfiles = columns.map((col) => {
     let nulls = 0;
     let nums = 0;
+    let dirtyNums = 0;
     let negatives = 0;
     let dates = 0;
+    let invalidDates = 0;
     const seen = new Set();
     let dups = 0;
     for (const r of rows) {
@@ -55,24 +196,44 @@ function profileSheet(rows, columns) {
       if (typeof v === "number" || (!Number.isNaN(Number(s)) && s !== "")) {
         nums += 1;
         if (Number(s) < 0) negatives += 1;
+      } else if (/^[\$\€]?\s*-?\d[\d,.]*(\s*[a-zA-Z%]+)?$/.test(s)) {
+        dirtyNums += 1;
       } else if (/^\d{4}-\d{2}-\d{2}/.test(s) || /^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(s)) {
-        dates += 1;
+        const d = Date.parse(s);
+        if (Number.isNaN(d)) invalidDates += 1;
+        else dates += 1;
       }
     }
     totalNulls += nulls;
     const nonNull = Math.max(total - nulls, 1);
-    const type = nums / nonNull > 0.7 ? "número" : dates / nonNull > 0.7 ? "fecha" : "texto";
+    const type = (nums + dirtyNums) / nonNull > 0.7 ? "número" : (dates + invalidDates) / nonNull > 0.7 ? "fecha" : "texto";
     const nullPct = total > 0 ? Math.round((nulls / total) * 100) : 0;
-    const hasAlert = negatives > 0 || nullPct > 30;
+    const issues = [];
+    if (dirtyNums > 0) issues.push(`${dirtyNums} con texto/símbolo`);
+    if (invalidDates > 0) issues.push(`${invalidDates} fechas inválidas`);
+    if (negatives > 0) issues.push(`${negatives} negativos`);
+    if (nullPct > 30) issues.push(`${nullPct}% nulos`);
+    const status = nullPct > 70 || invalidDates > 0 ? "error" : issues.length > 0 ? "warn" : "ok";
+    const hasAlert = status !== "ok";
     if (hasAlert) alertsCount += 1;
-    return { name: col, type, nullPct, duplicates: dups, negatives, hasAlert };
+    return { name: col, type, nullPct, duplicates: dups, negatives, status, issues, hasAlert };
   });
   const avgNullPct = total > 0 && columns.length > 0 ? Math.round((totalNulls / (total * columns.length)) * 100) : 0;
   return { totalRows: total, avgNullPct, alertsCount, colProfiles };
 }
 
-function extractFileSchema(fileName, buffer) {
-  const wb = XLSX.read(buffer, { type: "array", sheetRows: 2000, cellFormula: true });
+function countCsvLines(uint8) {
+  let lines = 0;
+  for (let i = 0; i < uint8.length; i++) {
+    if (uint8[i] === 10) lines += 1;
+  }
+  return Math.max(lines - 1, 0);
+}
+
+function extractFileSchema(fileName, buffer, sampleLimit = 2000) {
+  const isCsv = /\.csv$/i.test(fileName);
+  const wb = XLSX.read(buffer, { type: "array", sheetRows: sampleLimit, cellFormula: true });
+  const csvTotal = isCsv ? countCsvLines(buffer) : null;
   const sheets = wb.SheetNames.map((sheetName) => {
     const ws = wb.Sheets[sheetName];
     const merges = Array.isArray(ws["!merges"]) ? ws["!merges"].length : 0;
@@ -85,12 +246,17 @@ function extractFileSchema(fileName, buffer) {
     const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" }).slice(0, 50);
     const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
     const profile = profileSheet(rows, columns);
+    const totalRowsReal = csvTotal !== null ? csvTotal : rows.length;
+    const isSampled = rows.length >= sampleLimit && (csvTotal === null || csvTotal > sampleLimit);
     return {
       sheetName,
       columns,
       merges,
       formulas,
       profile,
+      totalRowsReal,
+      isSampled,
+      sampleLimit,
       sampleRows: rows.slice(0, 4),
       previewRows: rows.slice(0, 50),
       rawRows,
@@ -116,6 +282,7 @@ export default function ExcelReportBuilder() {
   const [resultSheetIdx, setResultSheetIdx] = useState(0);
   const [exportFormat, setExportFormat] = useState("xlsx");
   const [anonymizePii, setAnonymizePii] = useState(false);
+  const [autoClean, setAutoClean] = useState(true);
   const [pivotCfg, setPivotCfg] = useState({ rows: "", cols: "", metric: "", agg: "sum" });
   const [periodCfg, setPeriodCfg] = useState({ periodCol: "", metricCol: "" });
   const [filters, setFilters] = useState(() => {
@@ -133,8 +300,26 @@ export default function ExcelReportBuilder() {
     for (const f of Array.from(fileList || [])) {
       if (!/\.(xlsx|xls|csv)$/i.test(f.name)) continue;
       const buf = new Uint8Array(await f.arrayBuffer());
-      const schema = extractFileSchema(f.name, buf);
-      added.push({ name: f.name, size: f.size, bytes: buf, schema });
+      const rawSchema = extractFileSchema(f.name, buf);
+      let anonBytes = null;
+      let anonSchema = null;
+      let maskedCols = [];
+      if (anonymizePii) {
+        const anon = anonymizeFileBuffer(f.name, buf);
+        anonBytes = anon.bytes;
+        anonSchema = extractFileSchema(f.name, anon.bytes);
+        maskedCols = anon.maskedCols;
+      }
+      added.push({
+        name: f.name,
+        size: f.size,
+        rawBytes: buf,
+        rawSchema,
+        anonBytes,
+        anonSchema,
+        maskedCols,
+        sampleLimit: 2000,
+      });
     }
     if (added.length > 0) {
       setFiles((prev) => {
@@ -164,8 +349,70 @@ export default function ExcelReportBuilder() {
     setResultFile(null);
   };
 
-  const activeFile = files.find((f) => f.name === selectedFile) || files[0] || null;
+  // Transformación real sobre los datasets en cuanto se activa Modo anónimo
+  useEffect(() => {
+    if (!anonymizePii) return;
+    if (!files.some((f) => !f.anonBytes || !f.anonSchema)) return;
+    setFiles((prev) =>
+      prev.map((f) => {
+        if (f.anonBytes && f.anonSchema) return f;
+        const anon = anonymizeFileBuffer(f.name, f.rawBytes);
+        return {
+          ...f,
+          anonBytes: anon.bytes,
+          anonSchema: extractFileSchema(f.name, anon.bytes, f.sampleLimit || 2000),
+          maskedCols: anon.maskedCols,
+        };
+      })
+    );
+  }, [anonymizePii, files]);
+
+  const materializeEffectiveFiles = () =>
+    files.map((f) => {
+      if (!anonymizePii) {
+        return { ...f, bytes: f.rawBytes, schema: f.rawSchema, isAnonymized: Boolean(f.isPreAnonymized) };
+      }
+      if (f.anonBytes && f.anonSchema) {
+        return { ...f, bytes: f.anonBytes, schema: f.anonSchema, isAnonymized: true };
+      }
+      const anon = anonymizeFileBuffer(f.name, f.rawBytes);
+      const anonSchema = extractFileSchema(f.name, anon.bytes, f.sampleLimit || 2000);
+      return { ...f, bytes: anon.bytes, schema: anonSchema, maskedCols: anon.maskedCols, isAnonymized: true };
+    });
+
+  const effectiveFiles = files.map((f) =>
+    anonymizePii && f.anonBytes && f.anonSchema
+      ? { ...f, bytes: f.anonBytes, schema: f.anonSchema, isAnonymized: true }
+      : { ...f, bytes: f.rawBytes, schema: f.rawSchema, isAnonymized: Boolean(f.isPreAnonymized) }
+  );
+
+  const buildCompactSchemas = (list) =>
+    list.map((f) => ({
+      fileName: f.schema.fileName,
+      sheets: f.schema.sheets.map((s) => ({
+        sheetName: s.sheetName,
+        columns: s.columns,
+        profile: s.profile,
+        sampleRows: s.sampleRows,
+      })),
+    }));
+
+  const activeFile = effectiveFiles.find((f) => f.name === selectedFile) || effectiveFiles[0] || null;
   const activeSheet = activeFile?.schema?.sheets?.[selectedSheetIdx] || activeFile?.schema?.sheets?.[0] || null;
+
+  const expandSample = (fileName) => {
+    setFiles((prev) =>
+      prev.map((f) => {
+        if (f.name !== fileName) return f;
+        return {
+          ...f,
+          sampleLimit: 10000,
+          rawSchema: extractFileSchema(f.name, f.rawBytes, 10000),
+          anonSchema: f.anonBytes ? extractFileSchema(f.name, f.anonBytes, 10000) : null,
+        };
+      })
+    );
+  };
 
   const requestPlan = async () => {
     if (files.length === 0 || !prompt.trim()) return;
@@ -174,21 +421,14 @@ export default function ExcelReportBuilder() {
     setStep("planning");
     setStatusMsg("Analizando esquemas...");
     try {
+      const currentFiles = materializeEffectiveFiles();
       const res = await fetch("/api/excel-report-ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "plan",
           prompt: prompt.trim(),
-          schemas: files.map((f) => ({
-            fileName: f.schema.fileName,
-            sheets: f.schema.sheets.map((s) => ({
-              sheetName: s.sheetName,
-              columns: s.columns,
-              profile: s.profile,
-              sampleRows: s.sampleRows,
-            })),
-          })),
+          schemas: buildCompactSchemas(currentFiles),
         }),
       });
       const data = await res.json();
@@ -220,6 +460,8 @@ export default function ExcelReportBuilder() {
     setStep("running");
 
     try {
+      const currentFiles = materializeEffectiveFiles();
+      const compactSchemas = buildCompactSchemas(currentFiles);
       setStatusMsg("Preparando procesamiento...");
       const genRes = await fetch("/api/excel-report-ai", {
         method: "POST",
@@ -230,18 +472,12 @@ export default function ExcelReportBuilder() {
           plan,
           options: {
             anonymizePii,
+            autoClean,
             pivot: pivotCfg.rows && pivotCfg.metric ? pivotCfg : null,
             periodCompare: periodCfg.periodCol && periodCfg.metricCol ? periodCfg : null,
             filters: filters.filter((f) => f.col && f.val),
           },
-          schemas: files.map((f) => ({
-            fileName: f.schema.fileName,
-            sheets: f.schema.sheets.map((s) => ({
-              sheetName: s.sheetName,
-              columns: s.columns,
-              sampleRows: s.sampleRows,
-            })),
-          })),
+          schemas: compactSchemas,
         }),
       });
       const genData = await genRes.json();
@@ -253,7 +489,7 @@ export default function ExcelReportBuilder() {
       setCode(currentCode);
 
       const filesMap = {};
-      for (const f of files) filesMap[f.name] = f.bytes;
+      for (const f of currentFiles) filesMap[f.name] = f.bytes;
 
       for (let attempt = 0; attempt < 2; attempt++) {
         const exec = await runExcelReportPython({
@@ -264,7 +500,7 @@ export default function ExcelReportBuilder() {
         setLogs(exec.logs || []);
         if (exec.ok) {
           const previewSchema = extractFileSchema(exec.file.filename, exec.file.bytes);
-          setResultFile({ ...exec.file, schema: previewSchema });
+          setResultFile({ ...exec.file, schema: previewSchema, isAnonymized: anonymizePii });
           setResultCharts(exec.charts || []);
           setResultSheetIdx(0);
           setStep("done");
@@ -279,7 +515,7 @@ export default function ExcelReportBuilder() {
               mode: "fix",
               prompt: prompt.trim(),
               plan,
-              schemas: files.map((f) => f.schema),
+              schemas: compactSchemas,
               code: currentCode,
               error: exec.error,
             }),
@@ -295,7 +531,49 @@ export default function ExcelReportBuilder() {
         }
       }
     } catch (err) {
-      setErrorMsg(err.message);
+      setErrorMsg(humanizePythonError(err.message));
+      setStep("confirm");
+    }
+  };
+
+  const regenerateWithFix = async () => {
+    if (!code || !errorMsg) return;
+    setStep("running");
+    setStatusMsg("Regenerando código con corrección...");
+    try {
+      const currentFiles = materializeEffectiveFiles();
+      const fixRes = await fetch("/api/excel-report-ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "fix",
+          prompt: prompt.trim(),
+          plan,
+          schemas: buildCompactSchemas(currentFiles),
+          code,
+          error: errorMsg,
+        }),
+      });
+      const fixData = await fixRes.json();
+      if (!fixRes.ok || !fixData.code) throw new Error(fixData?.error || "No se pudo corregir el código.");
+      setCode(fixData.code);
+      const filesMap = {};
+      for (const f of currentFiles) filesMap[f.name] = f.bytes;
+      const exec = await runExcelReportPython({
+        code: fixData.code,
+        filesMap,
+        onStatus: (_st, msg) => setStatusMsg(msg),
+      });
+      setLogs(exec.logs || []);
+      if (!exec.ok) throw new Error(exec.error);
+      const previewSchema = extractFileSchema(exec.file.filename, exec.file.bytes);
+      setResultFile({ ...exec.file, schema: previewSchema, isAnonymized: anonymizePii });
+      setResultCharts(exec.charts || []);
+      setResultSheetIdx(0);
+      setErrorMsg("");
+      setStep("done");
+    } catch (err) {
+      setErrorMsg(humanizePythonError(err.message));
       setStep("confirm");
     }
   };
@@ -309,11 +587,17 @@ export default function ExcelReportBuilder() {
 
   const approveResult = () => {
     if (!resultFile) return;
+    const preAnon = Boolean(resultFile.isAnonymized || anonymizePii);
     const newEntry = {
       name: resultFile.filename,
       size: resultFile.bytes.length,
-      bytes: resultFile.bytes,
-      schema: resultFile.schema,
+      rawBytes: resultFile.bytes,
+      rawSchema: resultFile.schema,
+      anonBytes: preAnon ? resultFile.bytes : null,
+      anonSchema: preAnon ? resultFile.schema : null,
+      maskedCols: [],
+      isPreAnonymized: preAnon,
+      sampleLimit: 2000,
     };
     setFiles((prev) => {
       const map = new Map(prev.map((p) => [p.name, p]));
@@ -460,7 +744,7 @@ export default function ExcelReportBuilder() {
               </div>
             ) : (
               <div className="flex-1 overflow-y-auto no-scrollbar space-y-1.5">
-                {files.map((f) => (
+                {effectiveFiles.map((f) => (
                   <div
                     key={f.name}
                     onClick={(e) => {
@@ -529,16 +813,27 @@ export default function ExcelReportBuilder() {
               placeholder="Describe el reporte que necesitas generar..."
               className="w-full bg-[#121214] border border-[#27272A] rounded-lg p-3 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-emerald-500 resize-none"
             />
-            <div className="flex items-center justify-between gap-2">
-              <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={anonymizePii}
-                  onChange={(e) => setAnonymizePii(e.target.checked)}
-                  className="rounded border-[#27272A] bg-[#121214]"
-                />
-                Modo anónimo
-              </label>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-3">
+                <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoClean}
+                    onChange={(e) => setAutoClean(e.target.checked)}
+                    className="rounded border-[#27272A] bg-[#121214]"
+                  />
+                  Corregir al vuelo
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={anonymizePii}
+                    onChange={(e) => setAnonymizePii(e.target.checked)}
+                    className="rounded border-[#27272A] bg-[#121214]"
+                  />
+                  Modo anónimo
+                </label>
+              </div>
               <button
                 type="button"
                 disabled={files.length === 0 || !prompt.trim() || step === "planning" || step === "running"}
@@ -554,9 +849,20 @@ export default function ExcelReportBuilder() {
         {/* Columna derecha: Vista única (Vista previa | Plan propuesto | Resultado) */}
         <section className="lg:col-span-9 flex flex-col gap-4 min-h-0">
           {errorMsg && (
-            <div className="flex items-start gap-2 bg-red-500/10 border border-red-500/30 text-red-300 rounded-xl p-3 text-xs shrink-0">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
+            <div className="flex items-center justify-between gap-2 bg-red-500/10 border border-red-500/30 text-red-300 rounded-xl p-3 text-xs shrink-0">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+              {code && step !== "running" && (
+                <button
+                  type="button"
+                  onClick={regenerateWithFix}
+                  className="px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-200 font-medium shrink-0"
+                >
+                  Regenerar con corrección
+                </button>
+              )}
             </div>
           )}
 
@@ -749,6 +1055,11 @@ export default function ExcelReportBuilder() {
               </div>
 
               <p className="text-sm text-zinc-200">{plan.summary}</p>
+              {effectiveFiles.some((f) => f.schema.sheets.some((s) => s.isSampled)) && (
+                <p className="text-xs text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-1.5">
+                  El plan se diseñó con una muestra parcial; el reporte procesará todas las filas completas.
+                </p>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                 <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5">
@@ -932,6 +1243,11 @@ export default function ExcelReportBuilder() {
                   Vista previa · {activeFile.name}
                 </h2>
                 <div className="flex items-center gap-3 text-[11px] text-zinc-400">
+                  {activeFile.isAnonymized && (
+                    <span className="text-emerald-400 font-medium">
+                      Anonimizado{activeFile.maskedCols?.length ? ` · ${activeFile.maskedCols.length} cols PII` : ""}
+                    </span>
+                  )}
                   <span>Filas: <strong className="text-zinc-200">{activeSheet.profile?.totalRows ?? 0}</strong></span>
                   <span>Nulos: <strong className="text-zinc-200">{activeSheet.profile?.avgNullPct ?? 0}%</strong></span>
                   {activeSheet.profile?.alertsCount > 0 && (
@@ -977,6 +1293,32 @@ export default function ExcelReportBuilder() {
                 </div>
               </div>
 
+              {activeSheet.isSampled && (
+                <div
+                  className={`flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-xs border shrink-0 ${
+                    activeSheet.totalRowsReal >= 50000
+                      ? "bg-orange-500/10 border-orange-500/30 text-orange-300"
+                      : "bg-amber-500/10 border-amber-500/30 text-amber-300"
+                  }`}
+                >
+                  <span>
+                    Perfilado sobre las primeras {activeSheet.sampleLimit.toLocaleString()} de{" "}
+                    <strong>{activeSheet.totalRowsReal.toLocaleString()}</strong> filas
+                    {activeSheet.totalRowsReal >= 50000 ? ` (${(activeFile.size / (1024 * 1024)).toFixed(1)} MB) · Estimado 30–60 s` : ""}
+                    {" · "}El reporte procesará todas las filas completas.
+                  </span>
+                  {activeSheet.sampleLimit < 10000 && (
+                    <button
+                      type="button"
+                      onClick={() => expandSample(activeFile.name)}
+                      className="underline font-medium shrink-0 hover:text-white"
+                    >
+                      Ampliar a 10,000
+                    </button>
+                  )}
+                </div>
+              )}
+
               {activeSheet.columns.length === 0 ? (
                 <p className="text-xs text-zinc-500">Sin registros tabulares detectados en esta hoja.</p>
               ) : (
@@ -987,8 +1329,19 @@ export default function ExcelReportBuilder() {
                         <tr>
                           {activeSheet.columns.map((col) => {
                             const cp = activeSheet.profile?.colProfiles?.find((c) => c.name === col);
+                            const dotColor =
+                              cp?.status === "error"
+                                ? "bg-red-400"
+                                : cp?.status === "warn"
+                                  ? "bg-amber-400"
+                                  : "bg-emerald-400";
                             return (
-                              <th key={col} className="px-2.5 py-1.5 border-b border-[#232326] font-medium whitespace-nowrap">
+                              <th
+                                key={col}
+                                title={cp?.issues?.length ? cp.issues.join(", ") : "OK"}
+                                className="px-2.5 py-1.5 border-b border-[#232326] font-medium whitespace-nowrap"
+                              >
+                                <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle ${dotColor}`} />
                                 <span>{col}</span>
                                 {cp && (
                                   <span className="ml-1.5 text-[10px] text-zinc-500 font-normal">

@@ -41,12 +41,13 @@ REGLAS ESTRICTAS DE CÓDIGO PYTHON:
    - Hoja de datos limpia desde la fila 1 (encabezados en fila 1, datos desde fila 2, \`ws.freeze_panes = "A2"\`, \`ws.auto_filter.ref\` y ancho de columnas autoajustado). No crees hoja \`Resumen\` salvo que el usuario la pida explícitamente.
    - Una hoja dedicada llamada \`Graficas\` con **al menos 1 o 2 gráficas nativas de Excel** (\`ws_graf.add_chart(chart, "B2")\`) apuntando a los rangos de la hoja de datos (si la tabla es grande, agrega una tabla auxiliar oculta o resumida en columnas lejanas de \`Graficas\` o usa los primeros 15 registros agrupados).
 5. No uses \`plt.show()\` ni rutas de disco locales; al final llama SIEMPRE a \`exportar_xlsx(wb, filename)\` y llama SIEMPRE a \`exportar_graficas([{"title": "...", "type": "bar|line|pie", "data": [{"name": "...", "value": 123}]}])\` con los mismos datos que graficaste en Excel.
-6. Si \`options.anonymizePii\` es true: enmascara columnas con nombres/emails/teléfonos (iniciales para nombres, hash corto o '***' para teléfono/email).
+6. Si \`options.anonymizePii\` es true: los archivos en \`archivos_bytes\` YA vienen anonimizados determinísticamente desde origen (ej. \`u_xxxxxxxx@anon.local\`, \`tel_xxxxxxxx\`, \`J.P._xxxxxx\`); consérvalos tal cual para que los cruces (\`merge\`) funcionen y NO los sobrescribas con \`'***'\`.
 7. Si \`options.pivot\` tiene filas/métrica: genera una hoja \`Pivote\` con \`pd.pivot_table\` y la agregación pedida (\`sum\`, \`mean\`, \`count\`, \`median\`, o \`pct_total\`).
 8. Si \`options.periodCompare\` tiene columna periodo/métrica: calcula variación absoluta y \`%\` entre periodos y aplica relleno verde/rojo en Excel según mejora o caída.
 9. Si \`options.filters\` tiene reglas: filtra las filas antes de agrupar/graficar.
-10. Imprime con \`print(...)\` un resumen breve de filas procesadas, cruces y hojas creadas.
-11. Responde SIEMPRE un JSON válido:
+10. Si \`options.autoClean\` es true: limpia espacios (\`.str.strip()\`), convierte textos numéricos/moneda a número y descarta filas completamente vacías en columnas llave.
+11. Imprime con \`print(...)\` un resumen breve de filas procesadas, cruces y hojas creadas.
+12. Responde SIEMPRE un JSON válido:
 {
   "code": "código Python COMPLETO listo para ejecutar",
   "filename": "reporte.xlsx"
