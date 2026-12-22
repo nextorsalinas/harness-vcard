@@ -1,0 +1,1033 @@
+import React, { useState, useRef, useEffect } from "react";
+import * as XLSX from "xlsx";
+import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  LineChart,
+  Line,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from "recharts";
+import {
+  FileSpreadsheet,
+  Trash2,
+  CheckCircle2,
+  Play,
+  Download,
+  RefreshCw,
+  AlertTriangle,
+  BarChart3,
+  Layers,
+  Save,
+  FolderOpen,
+} from "lucide-react";
+import { runExcelReportPython } from "../utils/excelReportEngine";
+
+const CHART_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"];
+
+function profileSheet(rows, columns) {
+  const total = rows.length;
+  let totalNulls = 0;
+  let alertsCount = 0;
+  const colProfiles = columns.map((col) => {
+    let nulls = 0;
+    let nums = 0;
+    let negatives = 0;
+    let dates = 0;
+    const seen = new Set();
+    let dups = 0;
+    for (const r of rows) {
+      const v = r[col];
+      if (v === "" || v === null || v === undefined) {
+        nulls += 1;
+        continue;
+      }
+      const s = String(v).trim();
+      if (seen.has(s)) dups += 1;
+      else seen.add(s);
+      if (typeof v === "number" || (!Number.isNaN(Number(s)) && s !== "")) {
+        nums += 1;
+        if (Number(s) < 0) negatives += 1;
+      } else if (/^\d{4}-\d{2}-\d{2}/.test(s) || /^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(s)) {
+        dates += 1;
+      }
+    }
+    totalNulls += nulls;
+    const nonNull = Math.max(total - nulls, 1);
+    const type = nums / nonNull > 0.7 ? "número" : dates / nonNull > 0.7 ? "fecha" : "texto";
+    const nullPct = total > 0 ? Math.round((nulls / total) * 100) : 0;
+    const hasAlert = negatives > 0 || nullPct > 30;
+    if (hasAlert) alertsCount += 1;
+    return { name: col, type, nullPct, duplicates: dups, negatives, hasAlert };
+  });
+  const avgNullPct = total > 0 && columns.length > 0 ? Math.round((totalNulls / (total * columns.length)) * 100) : 0;
+  return { totalRows: total, avgNullPct, alertsCount, colProfiles };
+}
+
+function extractFileSchema(fileName, buffer) {
+  const wb = XLSX.read(buffer, { type: "array", sheetRows: 2000, cellFormula: true });
+  const sheets = wb.SheetNames.map((sheetName) => {
+    const ws = wb.Sheets[sheetName];
+    const merges = Array.isArray(ws["!merges"]) ? ws["!merges"].length : 0;
+    let formulas = 0;
+    for (const key of Object.keys(ws)) {
+      if (key.startsWith("!")) continue;
+      if (ws[key] && ws[key].f) formulas += 1;
+    }
+    const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+    const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" }).slice(0, 50);
+    const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+    const profile = profileSheet(rows, columns);
+    return {
+      sheetName,
+      columns,
+      merges,
+      formulas,
+      profile,
+      sampleRows: rows.slice(0, 4),
+      previewRows: rows.slice(0, 50),
+      rawRows,
+    };
+  });
+  return { fileName, sheets };
+}
+
+export default function ExcelReportBuilder() {
+  const [files, setFiles] = useState([]);
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [selectedSheetIdx, setSelectedSheetIdx] = useState(0);
+  const [prompt, setPrompt] = useState("");
+  const [step, setStep] = useState("input"); // input | planning | confirm | running | done
+  const [plan, setPlan] = useState(null);
+  const [code, setCode] = useState("");
+  const [statusMsg, setStatusMsg] = useState("");
+  const [logs, setLogs] = useState([]);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [resultFile, setResultFile] = useState(null);
+  const [resultCharts, setResultCharts] = useState([]);
+  const [resultTab, setResultTab] = useState("table"); // table | charts
+  const [resultSheetIdx, setResultSheetIdx] = useState(0);
+  const [exportFormat, setExportFormat] = useState("xlsx");
+  const [anonymizePii, setAnonymizePii] = useState(false);
+  const [pivotCfg, setPivotCfg] = useState({ rows: "", cols: "", metric: "", agg: "sum" });
+  const [periodCfg, setPeriodCfg] = useState({ periodCol: "", metricCol: "" });
+  const [filters, setFilters] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("arnes_excel_filters") || "[]"); } catch { return []; }
+  });
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    localStorage.setItem("arnes_excel_filters", JSON.stringify(filters));
+  }, [filters]);
+  const planInputRef = useRef(null);
+
+  const handleFilesSelected = async (fileList) => {
+    const added = [];
+    for (const f of Array.from(fileList || [])) {
+      if (!/\.(xlsx|xls|csv)$/i.test(f.name)) continue;
+      const buf = new Uint8Array(await f.arrayBuffer());
+      const schema = extractFileSchema(f.name, buf);
+      added.push({ name: f.name, size: f.size, bytes: buf, schema });
+    }
+    if (added.length > 0) {
+      setFiles((prev) => {
+        const map = new Map(prev.map((p) => [p.name, p]));
+        for (const a of added) map.set(a.name, a);
+        return Array.from(map.values());
+      });
+      setSelectedFile((prev) => prev || added[0].name);
+      setSelectedSheetIdx(0);
+      setPlan(null);
+      setResultFile(null);
+      setErrorMsg("");
+      setStep("input");
+    }
+  };
+
+  const removeFile = (name) => {
+    setFiles((prev) => {
+      const next = prev.filter((f) => f.name !== name);
+      if (selectedFile === name) {
+        setSelectedFile(next[0]?.name || null);
+        setSelectedSheetIdx(0);
+      }
+      return next;
+    });
+    setPlan(null);
+    setResultFile(null);
+  };
+
+  const activeFile = files.find((f) => f.name === selectedFile) || files[0] || null;
+  const activeSheet = activeFile?.schema?.sheets?.[selectedSheetIdx] || activeFile?.schema?.sheets?.[0] || null;
+
+  const requestPlan = async () => {
+    if (files.length === 0 || !prompt.trim()) return;
+    setErrorMsg("");
+    setResultFile(null);
+    setStep("planning");
+    setStatusMsg("Analizando esquemas...");
+    try {
+      const res = await fetch("/api/excel-report-ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "plan",
+          prompt: prompt.trim(),
+          schemas: files.map((f) => ({
+            fileName: f.schema.fileName,
+            sheets: f.schema.sheets.map((s) => ({
+              sheetName: s.sheetName,
+              columns: s.columns,
+              profile: s.profile,
+              sampleRows: s.sampleRows,
+            })),
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "No se pudo generar el plan.");
+      setPlan(data.plan);
+      setStep("confirm");
+    } catch (err) {
+      setErrorMsg(err.message);
+      setStep("input");
+    }
+  };
+
+  const updateMapping = (idx, field, value) => {
+    setPlan((prev) => {
+      if (!prev) return prev;
+      const nextMappings = [...(prev.mappings || [])];
+      nextMappings[idx] = { ...nextMappings[idx], [field]: value };
+      return { ...prev, mappings: nextMappings };
+    });
+  };
+
+  const approveAndRun = async () => {
+    if (!plan || files.length === 0) return;
+    setErrorMsg("");
+    setLogs([]);
+    setResultFile(null);
+    setResultCharts([]);
+    setResultTab("table");
+    setStep("running");
+
+    try {
+      setStatusMsg("Preparando procesamiento...");
+      const genRes = await fetch("/api/excel-report-ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "generate",
+          prompt: prompt.trim(),
+          plan,
+          options: {
+            anonymizePii,
+            pivot: pivotCfg.rows && pivotCfg.metric ? pivotCfg : null,
+            periodCompare: periodCfg.periodCol && periodCfg.metricCol ? periodCfg : null,
+            filters: filters.filter((f) => f.col && f.val),
+          },
+          schemas: files.map((f) => ({
+            fileName: f.schema.fileName,
+            sheets: f.schema.sheets.map((s) => ({
+              sheetName: s.sheetName,
+              columns: s.columns,
+              sampleRows: s.sampleRows,
+            })),
+          })),
+        }),
+      });
+      const genData = await genRes.json();
+      if (!genRes.ok || !genData.code) {
+        throw new Error(genData?.error || "No se pudo generar el código.");
+      }
+
+      let currentCode = genData.code;
+      setCode(currentCode);
+
+      const filesMap = {};
+      for (const f of files) filesMap[f.name] = f.bytes;
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const exec = await runExcelReportPython({
+          code: currentCode,
+          filesMap,
+          onStatus: (_st, msg) => setStatusMsg(msg),
+        });
+        setLogs(exec.logs || []);
+        if (exec.ok) {
+          const previewSchema = extractFileSchema(exec.file.filename, exec.file.bytes);
+          setResultFile({ ...exec.file, schema: previewSchema });
+          setResultCharts(exec.charts || []);
+          setResultSheetIdx(0);
+          setStep("done");
+          return;
+        }
+        if (attempt === 0) {
+          setStatusMsg("Ajustando procesamiento...");
+          const fixRes = await fetch("/api/excel-report-ai", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "fix",
+              prompt: prompt.trim(),
+              plan,
+              schemas: files.map((f) => f.schema),
+              code: currentCode,
+              error: exec.error,
+            }),
+          });
+          const fixData = await fixRes.json();
+          if (!fixRes.ok || !fixData.code) {
+            throw new Error(exec.error || "Error ejecutando el reporte.");
+          }
+          currentCode = fixData.code;
+          setCode(currentCode);
+        } else {
+          throw new Error(exec.error || "Error ejecutando el reporte.");
+        }
+      }
+    } catch (err) {
+      setErrorMsg(err.message);
+      setStep("confirm");
+    }
+  };
+
+  const cancelResult = () => {
+    setResultFile(null);
+    setResultCharts([]);
+    setPlan(null);
+    setStep("input");
+  };
+
+  const approveResult = () => {
+    if (!resultFile) return;
+    const newEntry = {
+      name: resultFile.filename,
+      size: resultFile.bytes.length,
+      bytes: resultFile.bytes,
+      schema: resultFile.schema,
+    };
+    setFiles((prev) => {
+      const map = new Map(prev.map((p) => [p.name, p]));
+      map.set(newEntry.name, newEntry);
+      return Array.from(map.values());
+    });
+    setSelectedFile(newEntry.name);
+    setSelectedSheetIdx(0);
+    setResultFile(null);
+    setResultCharts([]);
+    setPlan(null);
+    setPrompt("");
+    setStep("input");
+  };
+
+  const downloadResult = async () => {
+    if (!resultFile?.blob) return;
+    const baseName = (resultFile.filename || "reporte.xlsx").replace(/\.xlsx$/i, "");
+    let blob = resultFile.blob;
+    let outName = `${baseName}.xlsx`;
+
+    const rSheet = resultFile.schema?.sheets?.[resultSheetIdx] || resultFile.schema?.sheets?.[0];
+    const rows = rSheet?.previewRows || [];
+
+    if (exportFormat === "json") {
+      blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
+      outName = `${baseName}.json`;
+    } else if (exportFormat === "csv") {
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const csv = XLSX.utils.sheet_to_csv(ws);
+      blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      outName = `${baseName}.csv`;
+    } else if (exportFormat === "pdf") {
+      const pdfDoc = await PDFDocument.create();
+      const page = pdfDoc.addPage([612, 792]);
+      const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+      const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+      page.drawText(`Reporte Ejecutivo: ${baseName}`, { x: 40, y: 745, size: 15, font: bold, color: rgb(0.1, 0.1, 0.1) });
+      page.drawText(`Hoja: ${rSheet?.sheetName || "Resumen"} | Filas: ${rSheet?.profile?.totalRows ?? rows.length}`, { x: 40, y: 722, size: 10, font, color: rgb(0.35, 0.35, 0.35) });
+      let y = 690;
+      const cols = (rSheet?.columns || []).slice(0, 5);
+      page.drawText(cols.join("  |  ").slice(0, 90), { x: 40, y, size: 9, font: bold, color: rgb(0.1, 0.1, 0.1) });
+      y -= 16;
+      for (const r of rows.slice(0, 32)) {
+        const line = cols.map((c) => String(r[c] ?? "")).join("  |  ").slice(0, 95);
+        page.drawText(line, { x: 40, y, size: 8, font, color: rgb(0.2, 0.2, 0.2) });
+        y -= 14;
+        if (y < 45) break;
+      }
+      const pdfBytes = await pdfDoc.save();
+      blob = new Blob([pdfBytes], { type: "application/pdf" });
+      outName = `${baseName}.pdf`;
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = outName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportPlanJson = () => {
+    if (!plan && !prompt.trim()) return;
+    const payload = JSON.stringify({ prompt, plan }, null, 2);
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(plan?.filename || "plan_reporte").replace(/\.xlsx$/i, "")}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const importPlanJson = async (file) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (parsed.prompt) setPrompt(parsed.prompt);
+      if (parsed.plan) {
+        setPlan(parsed.plan);
+        setStep("confirm");
+      }
+    } catch {
+      setErrorMsg("El archivo JSON del plan no es válido.");
+    }
+  };
+
+  return (
+    <div className="h-full flex flex-col text-zinc-100 gap-4">
+      <header className="flex items-center justify-between border-b border-[#232326] pb-3 shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-[#1c1c20] border border-[#27272A] flex items-center justify-center text-emerald-400">
+            <FileSpreadsheet className="w-4 h-4" />
+          </div>
+          <h1 className="text-lg font-semibold tracking-tight">Build Report</h1>
+        </div>
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          accept=".xlsx,.xls,.csv"
+          className="hidden"
+          onChange={(e) => handleFilesSelected(e.target.files)}
+        />
+        <input
+          ref={planInputRef}
+          type="file"
+          accept=".json"
+          className="hidden"
+          onChange={(e) => importPlanJson(e.target.files?.[0])}
+        />
+      </header>
+
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Columna izquierda: Archivos fuente + Indicaciones */}
+        <div className="lg:col-span-3 flex flex-col gap-4 min-h-0">
+          <section
+            onClick={() => inputRef.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              handleFilesSelected(e.dataTransfer.files);
+            }}
+            className="flex-1 bg-[#141416] border border-[#232326] rounded-xl p-4 flex flex-col min-h-0 cursor-pointer hover:border-[#3F3F46] transition-colors"
+          >
+            <div className="flex items-center justify-between mb-3 shrink-0">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Archivos fuente
+              </h2>
+              <span className="text-xs text-zinc-500">{files.length}</span>
+            </div>
+
+            {files.length === 0 ? (
+              <div className="flex-1 border border-dashed border-[#27272A] rounded-lg p-6 flex items-center justify-center text-center hover:border-emerald-500/50 transition-colors">
+                <p className="text-xs text-zinc-400">
+                  Haz clic o arrastra archivos aquí
+                </p>
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto no-scrollbar space-y-1.5">
+                {files.map((f) => (
+                  <div
+                    key={f.name}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedFile(f.name);
+                      setSelectedSheetIdx(0);
+                    }}
+                    className={`flex items-center justify-between border rounded-lg px-3 py-2 cursor-pointer transition-colors ${
+                      activeFile?.name === f.name
+                        ? "bg-[#1c1c20] border-emerald-500/50"
+                        : "bg-[#121214] border-[#232326] hover:border-[#3F3F46]"
+                    }`}
+                  >
+                    <div className="min-w-0 pr-2">
+                      <p className="text-xs font-medium truncate">{f.name}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">
+                        {f.schema.sheets.map((s) => `${s.sheetName} · ${s.columns.length} cols`).join(" | ")}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeFile(f.name);
+                      }}
+                      className="text-zinc-500 hover:text-red-400 p-1 shrink-0"
+                      title="Quitar archivo"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <div className="bg-[#141416] border border-[#232326] rounded-xl p-4 space-y-3 shrink-0">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Indicaciones
+              </h2>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => planInputRef.current?.click()}
+                  title="Cargar plan"
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-[#27272A]"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!plan && !prompt.trim()}
+                  onClick={exportPlanJson}
+                  title="Guardar plan"
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-[#27272A] disabled:opacity-30"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            <textarea
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              rows={4}
+              placeholder="Describe el reporte que necesitas generar..."
+              className="w-full bg-[#121214] border border-[#27272A] rounded-lg p-3 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-emerald-500 resize-none"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={anonymizePii}
+                  onChange={(e) => setAnonymizePii(e.target.checked)}
+                  className="rounded border-[#27272A] bg-[#121214]"
+                />
+                Modo anónimo
+              </label>
+              <button
+                type="button"
+                disabled={files.length === 0 || !prompt.trim() || step === "planning" || step === "running"}
+                onClick={requestPlan}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-medium"
+              >
+                {step === "planning" ? "Diseñando..." : "Construir"}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Columna derecha: Vista única (Vista previa | Plan propuesto | Resultado) */}
+        <section className="lg:col-span-9 flex flex-col gap-4 min-h-0">
+          {errorMsg && (
+            <div className="flex items-start gap-2 bg-red-500/10 border border-red-500/30 text-red-300 rounded-xl p-3 text-xs shrink-0">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {step === "done" && resultFile ? (
+            <div className="flex-1 min-h-0 bg-[#141416] border border-emerald-500/30 rounded-xl p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
+                <div className="flex items-center gap-3">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                    Resultado · {resultFile.filename}
+                  </h2>
+                  <span className="text-[11px] text-zinc-400">
+                    {(resultFile.bytes.length / 1024).toFixed(1)} KB
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {resultCharts.length > 0 && (
+                    <div className="flex bg-[#121214] border border-[#27272A] rounded-lg p-0.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setResultTab("table")}
+                        className={`px-2.5 py-1 rounded-md ${resultTab === "table" ? "bg-[#27272A] text-white" : "text-zinc-400"}`}
+                      >
+                        Tabla
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setResultTab("charts")}
+                        className={`px-2.5 py-1 rounded-md ${resultTab === "charts" ? "bg-[#27272A] text-white" : "text-zinc-400"}`}
+                      >
+                        Gráficas
+                      </button>
+                    </div>
+                  )}
+                  {resultTab === "table" && resultFile.schema?.sheets?.length > 1 && (
+                    <select
+                      value={resultSheetIdx}
+                      onChange={(e) => {
+                        const idx = Number(e.target.value);
+                        setResultSheetIdx(idx);
+                        const sName = resultFile.schema.sheets[idx]?.sheetName || "";
+                        if (/^gr[aá]ficas$/i.test(sName) && resultCharts.length > 0) {
+                          setResultTab("charts");
+                        }
+                      }}
+                      className="bg-[#121214] border border-[#27272A] rounded px-2 py-1 text-xs text-zinc-200"
+                    >
+                      {resultFile.schema.sheets.map((s, idx) => (
+                        <option key={s.sheetName} value={idx}>{s.sheetName}</option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={cancelResult}
+                    className="px-3 py-1.5 rounded-lg bg-[#27272A] hover:bg-zinc-700 text-xs font-medium"
+                  >
+                    Regresar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={approveResult}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-medium"
+                  >
+                    Aceptar
+                  </button>
+                  <select
+                    value={exportFormat}
+                    onChange={(e) => setExportFormat(e.target.value)}
+                    className="bg-[#121214] border border-[#27272A] rounded-lg px-2 py-1.5 text-xs text-zinc-200"
+                  >
+                    <option value="xlsx">.xlsx</option>
+                    <option value="pdf">.pdf</option>
+                    <option value="csv">.csv</option>
+                    <option value="json">.json</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={downloadResult}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-xs font-medium"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Descargar
+                  </button>
+                </div>
+              </div>
+
+              {resultTab === "charts" && resultCharts.length > 0 ? (
+                <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {resultCharts.map((ch, idx) => (
+                    <div key={idx} className="bg-[#121214] border border-[#232326] rounded-xl p-4 h-72 flex flex-col">
+                      <p className="text-xs font-medium text-zinc-200 mb-2">{ch.title || `Gráfica ${idx + 1}`}</p>
+                      <div className="flex-1 min-h-0">
+                        <ResponsiveContainer width="100%" height="100%">
+                          {ch.type === "line" ? (
+                            <LineChart data={ch.data || []}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#27272A" />
+                              <XAxis dataKey="name" stroke="#71717a" fontSize={11} />
+                              <YAxis stroke="#71717a" fontSize={11} />
+                              <Tooltip contentStyle={{ backgroundColor: "#141416", borderColor: "#27272A" }} />
+                              <Line type="monotone" dataKey="value" stroke="#10b981" strokeWidth={2} />
+                            </LineChart>
+                          ) : ch.type === "pie" ? (
+                            <PieChart>
+                              <Tooltip contentStyle={{ backgroundColor: "#141416", borderColor: "#27272A" }} />
+                              <Pie data={ch.data || []} dataKey="value" nameKey="name" outerRadius={80}>
+                                {(ch.data || []).map((_, i) => (
+                                  <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
+                                ))}
+                              </Pie>
+                            </PieChart>
+                          ) : (
+                            <BarChart data={ch.data || []}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#27272A" />
+                              <XAxis dataKey="name" stroke="#71717a" fontSize={11} />
+                              <YAxis stroke="#71717a" fontSize={11} />
+                              <Tooltip contentStyle={{ backgroundColor: "#141416", borderColor: "#27272A" }} />
+                              <Bar dataKey="value" fill="#10b981" radius={[4, 4, 0, 0]} />
+                            </BarChart>
+                          )}
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (() => {
+                const rSheet = resultFile.schema?.sheets?.[resultSheetIdx] || resultFile.schema?.sheets?.[0];
+                if (!rSheet) return null;
+                if (rSheet.columns.length === 0 && rSheet.rawRows?.length > 0) {
+                  return (
+                    <div className="flex-1 min-h-0 overflow-x-auto border border-[#232326] rounded-lg">
+                      <div className="h-full overflow-y-auto no-scrollbar min-w-max">
+                        <table className="w-full text-left text-xs border-collapse">
+                          <tbody className="divide-y divide-[#232326]">
+                            {rSheet.rawRows.map((row, rIdx) => (
+                              <tr key={rIdx} className="hover:bg-[#1c1c20]/50">
+                                {row.map((cell, cIdx) => (
+                                  <td key={cIdx} className="px-2.5 py-1.5 text-zinc-300 whitespace-nowrap max-w-[220px] truncate">
+                                    {String(cell ?? "")}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                }
+                if (rSheet.columns.length === 0) {
+                  return <p className="text-xs text-zinc-500">Sin registros tabulares detectados en esta hoja.</p>;
+                }
+                return (
+                  <div className="flex-1 min-h-0 overflow-x-auto border border-[#232326] rounded-lg">
+                    <div className="h-full overflow-y-auto no-scrollbar min-w-max">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead className="bg-[#1c1c20] text-zinc-300 sticky top-0">
+                          <tr>
+                            {rSheet.columns.map((col) => (
+                              <th key={col} className="px-2.5 py-1.5 border-b border-[#232326] font-medium whitespace-nowrap">
+                                {col}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#232326]">
+                          {(rSheet.previewRows || []).map((row, rIdx) => (
+                            <tr key={rIdx} className="hover:bg-[#1c1c20]/50">
+                              {rSheet.columns.map((col) => (
+                                <td key={col} className="px-2.5 py-1.5 text-zinc-400 whitespace-nowrap max-w-[180px] truncate">
+                                  {String(row[col] ?? "")}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          ) : plan && (step === "confirm" || step === "running") ? (
+            <div className="flex-1 min-h-0 bg-[#141416] border border-[#232326] rounded-xl p-4 flex flex-col gap-4 overflow-y-auto no-scrollbar">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Plan propuesto
+                </h2>
+                <span className="text-xs text-zinc-400 font-mono">{plan.filename || "reporte.xlsx"}</span>
+              </div>
+
+              <p className="text-sm text-zinc-200">{plan.summary}</p>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5">
+                  <p className="font-semibold text-zinc-300 flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-emerald-400" /> Hojas
+                  </p>
+                  {(plan.sheets || []).map((s, idx) => (
+                    <div key={idx} className="text-zinc-400">
+                      <span className="text-zinc-200 font-medium">{s.name}:</span> {s.description}
+                    </div>
+                  ))}
+                </div>
+                <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5">
+                  <p className="font-semibold text-zinc-300 flex items-center gap-1.5">
+                    <BarChart3 className="w-3.5 h-3.5 text-emerald-400" /> Gráficas
+                  </p>
+                  {(plan.charts || []).map((c, idx) => (
+                    <div key={idx} className="text-zinc-400">
+                      <span className="text-zinc-200 font-medium">{c.type}:</span> {c.title} · {c.sheet}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {files.length > 1 && Array.isArray(plan.mappings) && plan.mappings.length > 0 && (
+                <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-2 text-xs">
+                  <p className="font-semibold text-zinc-300">Mapeo de columnas entre archivos</p>
+                  {plan.mappings.map((m, idx) => (
+                    <div key={idx} className="flex flex-wrap items-center gap-2 text-zinc-400">
+                      <span className="text-zinc-300">{m.leftFile}:</span>
+                      <input
+                        value={m.leftCol || ""}
+                        onChange={(e) => updateMapping(idx, "leftCol", e.target.value)}
+                        className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-xs text-zinc-200 w-36"
+                      />
+                      <span>↔</span>
+                      <span className="text-zinc-300">{m.rightFile}:</span>
+                      <input
+                        value={m.rightCol || ""}
+                        onChange={(e) => updateMapping(idx, "rightCol", e.target.value)}
+                        className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-xs text-zinc-200 w-36"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <details className="bg-[#121214] border border-[#232326] rounded-lg p-3 text-xs">
+                <summary className="cursor-pointer font-semibold text-zinc-300">
+                  Opciones avanzadas: pivote, comparativo y filtros
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                    <input
+                      placeholder="Pivote: filas"
+                      value={pivotCfg.rows}
+                      onChange={(e) => setPivotCfg({ ...pivotCfg, rows: e.target.value })}
+                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
+                    />
+                    <input
+                      placeholder="Columnas"
+                      value={pivotCfg.cols}
+                      onChange={(e) => setPivotCfg({ ...pivotCfg, cols: e.target.value })}
+                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
+                    />
+                    <input
+                      placeholder="Métrica"
+                      value={pivotCfg.metric}
+                      onChange={(e) => setPivotCfg({ ...pivotCfg, metric: e.target.value })}
+                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
+                    />
+                    <select
+                      value={pivotCfg.agg}
+                      onChange={(e) => setPivotCfg({ ...pivotCfg, agg: e.target.value })}
+                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
+                    >
+                      <option value="sum">Suma</option>
+                      <option value="mean">Promedio</option>
+                      <option value="count">Conteo</option>
+                      <option value="median">Mediana</option>
+                      <option value="pct_total">% del total</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      placeholder="Comparativo: col. periodo/fecha"
+                      value={periodCfg.periodCol}
+                      onChange={(e) => setPeriodCfg({ ...periodCfg, periodCol: e.target.value })}
+                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
+                    />
+                    <input
+                      placeholder="Métrica a comparar"
+                      value={periodCfg.metricCol}
+                      onChange={(e) => setPeriodCfg({ ...periodCfg, metricCol: e.target.value })}
+                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-400">Filtros guardados</span>
+                      <button
+                        type="button"
+                        onClick={() => setFilters([...filters, { col: "", val: "" }])}
+                        className="text-emerald-400 hover:underline"
+                      >
+                        + Agregar filtro
+                      </button>
+                    </div>
+                    {filters.map((flt, i) => (
+                      <div key={i} className="flex gap-2">
+                        <input
+                          placeholder="Columna"
+                          value={flt.col}
+                          onChange={(e) => {
+                            const next = [...filters];
+                            next[i] = { ...next[i], col: e.target.value };
+                            setFilters(next);
+                          }}
+                          className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200 flex-1"
+                        />
+                        <input
+                          placeholder="Valor"
+                          value={flt.val}
+                          onChange={(e) => {
+                            const next = [...filters];
+                            next[i] = { ...next[i], val: e.target.value };
+                            setFilters(next);
+                          }}
+                          className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200 flex-1"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setFilters(filters.filter((_, idx) => idx !== i))}
+                          className="text-zinc-500 hover:text-red-400 px-1"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </details>
+
+              {step === "running" && (
+                <p className="text-xs text-emerald-400 animate-pulse">{statusMsg}</p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 mt-auto pt-2">
+                <button
+                  type="button"
+                  disabled={step === "running"}
+                  onClick={cancelResult}
+                  className="px-3 py-1.5 rounded-lg bg-[#27272A] hover:bg-zinc-700 disabled:opacity-40 text-xs font-medium"
+                >
+                  Regresar
+                </button>
+                <button
+                  type="button"
+                  disabled={step === "running"}
+                  onClick={requestPlan}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#27272A] hover:bg-zinc-700 disabled:opacity-40 text-xs font-medium"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Regenerar plan
+                </button>
+                <button
+                  type="button"
+                  disabled={step === "running"}
+                  onClick={approveAndRun}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-medium"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  {step === "running" ? "Generando..." : "Continuar"}
+                </button>
+              </div>
+            </div>
+          ) : activeFile && activeSheet && (
+            <div className="flex-1 min-h-0 bg-[#141416] border border-[#232326] rounded-xl p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Vista previa · {activeFile.name}
+                </h2>
+                <div className="flex items-center gap-3 text-[11px] text-zinc-400">
+                  <span>Filas: <strong className="text-zinc-200">{activeSheet.profile?.totalRows ?? 0}</strong></span>
+                  <span>Nulos: <strong className="text-zinc-200">{activeSheet.profile?.avgNullPct ?? 0}%</strong></span>
+                  {activeSheet.profile?.alertsCount > 0 && (
+                    <span className="text-amber-400">Alertas: <strong>{activeSheet.profile.alertsCount}</strong></span>
+                  )}
+                  {activeSheet.merges > 0 && (
+                    <span>Celdas combinadas: <strong className="text-zinc-200">{activeSheet.merges}</strong></span>
+                  )}
+                  {activeSheet.formulas > 0 && (
+                    <span>Fórmulas: <strong className="text-zinc-200">{activeSheet.formulas}</strong></span>
+                  )}
+                  {activeFile.schema.sheets.length > 1 && (
+                    <select
+                      value={selectedSheetIdx}
+                      onChange={(e) => setSelectedSheetIdx(Number(e.target.value))}
+                      className="bg-[#121214] border border-[#27272A] rounded px-2 py-0.5 text-xs text-zinc-200"
+                    >
+                      {activeFile.schema.sheets.map((s, idx) => (
+                        <option key={s.sheetName} value={idx}>{s.sheetName}</option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blob = new Blob([activeFile.bytes], {
+                        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = activeFile.name;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-xs text-zinc-200"
+                  >
+                    <Download className="w-3 h-3" />
+                    Descargar
+                  </button>
+                </div>
+              </div>
+
+              {activeSheet.columns.length === 0 ? (
+                <p className="text-xs text-zinc-500">Sin registros tabulares detectados en esta hoja.</p>
+              ) : (
+                <div className="flex-1 min-h-0 overflow-x-auto border border-[#232326] rounded-lg">
+                  <div className="h-full overflow-y-auto no-scrollbar min-w-max">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-[#1c1c20] text-zinc-300 sticky top-0">
+                        <tr>
+                          {activeSheet.columns.map((col) => {
+                            const cp = activeSheet.profile?.colProfiles?.find((c) => c.name === col);
+                            return (
+                              <th key={col} className="px-2.5 py-1.5 border-b border-[#232326] font-medium whitespace-nowrap">
+                                <span>{col}</span>
+                                {cp && (
+                                  <span className="ml-1.5 text-[10px] text-zinc-500 font-normal">
+                                    {cp.type}{cp.nullPct > 0 ? ` · ${cp.nullPct}%` : ""}
+                                  </span>
+                                )}
+                              </th>
+                            );
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#232326]">
+                        {(activeSheet.previewRows || []).map((row, rIdx) => (
+                          <tr key={rIdx} className="hover:bg-[#1c1c20]/50">
+                            {activeSheet.columns.map((col) => {
+                              const val = row[col];
+                              const isNeg = typeof val === "number" && val < 0;
+                              return (
+                                <td
+                                  key={col}
+                                  className={`px-2.5 py-1.5 whitespace-nowrap max-w-[180px] truncate ${
+                                    isNeg ? "text-amber-400" : "text-zinc-400"
+                                  }`}
+                                >
+                                  {String(val ?? "")}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

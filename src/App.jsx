@@ -14,6 +14,7 @@ import NesCodeSandbox from './components/NesCodeSandbox';
 import PythonNotebook from './components/PythonNotebook';
 import VideoStudio from './components/VideoStudio';
 import PrimasDominicales from './components/PrimasDominicales';
+import ExcelReportBuilder from './components/ExcelReportBuilder';
 import Login from './components/Login';
 
 const MainLayout = ({ onLogout, role }) => {
@@ -24,7 +25,7 @@ const MainLayout = ({ onLogout, role }) => {
 
   return (
     <div className="flex h-screen bg-[#121214] overflow-hidden">
-      <aside className="w-14 md:w-16 border-r border-[#232326] bg-[#141416] shrink-0 overflow-y-auto">
+      <aside className="w-14 md:w-16 border-r border-[#232326] bg-[#141416] shrink-0 overflow-visible relative z-40">
         <Inicio onLogout={onLogout} role={role} />
       </aside>
 
@@ -39,6 +40,7 @@ const MainLayout = ({ onLogout, role }) => {
             <Route path="/folios" element={<Folios />} />
             <Route path="/notebook" element={<PythonNotebook />} />
             <Route path="/video" element={<VideoStudio />} />
+            <Route path="/reportes-excel" element={<ExcelReportBuilder />} />
             <Route path="/primas" element={<PrimasDominicales />} />
             <Route path="*" element={<Navigate to="/video" replace />} />
           </Routes>
@@ -56,6 +58,7 @@ const MainLayout = ({ onLogout, role }) => {
           <Route path="/sandbox" element={<NesCodeSandbox />} />
           <Route path="/notebook" element={<PythonNotebook />} />
           <Route path="/video" element={<VideoStudio />} />
+          <Route path="/reportes-excel" element={<ExcelReportBuilder />} />
           {/* Primas Dominicales: solo admin (y creator, en el bloque de arriba) */}
           <Route
             path="/primas"

@@ -28,3 +28,35 @@ body,
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* Modo claro global para Arnes */
+html[data-theme="light"] body,
+html[data-theme="light"] #root,
+html[data-theme="light"] .bg-\[\#121214\] {
+  background-color: #f4f4f5 !important;
+  color: #18181b !important;
+}
+html[data-theme="light"] .bg-\[\#141416\] {
+  background-color: #ffffff !important;
+  color: #18181b !important;
+}
+html[data-theme="light"] .bg-\[\#1c1c20\],
+html[data-theme="light"] .bg-\[\#1C1C1F\] {
+  background-color: #f4f4f5 !important;
+}
+html[data-theme="light"] .bg-\[\#27272A\] {
+  background-color: #e4e4e7 !important;
+  color: #18181b !important;
+}
+html[data-theme="light"] .border-\[\#232326\],
+html[data-theme="light"] .border-\[\#27272A\] {
+  border-color: #e4e4e7 !important;
+}
+html[data-theme="light"] .text-zinc-100,
+html[data-theme="light"] .text-zinc-200,
+html[data-theme="light"] .text-white {
+  color: #18181b !important;
+}
+html[data-theme="light"] .text-zinc-400 {
+  color: #52525b !important;
+}

@@ -1,0 +1,135 @@
+const { verifyAuth } = require("./_auth");
+
+const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
+
+const PLAN_SYSTEM = `Eres un analista de datos senior experto en armar reportes ejecutivos en Excel a partir de una o varias fuentes (Excel/CSV).
+Recibes los esquemas de los archivos cargados (nombre, hojas, columnas y primeras filas de muestra) y la petición del usuario.
+
+Tu tarea es proponer un PLAN CLARO Y CONCRETO en español antes de procesar los datos.
+Catálogo de gráficas inteligente: serie temporal -> Líneas; >8 categorías -> Barras horizontales; distribución -> Histograma/Barras; correlación -> Dispersión.
+Responde SIEMPRE un JSON válido con esta estructura exacta:
+{
+  "summary": "Resumen de 1-2 oraciones de lo que hará el reporte.",
+  "joins": ["Descripción de cruces/limpieza entre archivos o 'Sin cruces (fuente única)'"],
+  "mappings": [
+    { "leftFile": "archivo1.xlsx", "leftCol": "colA", "rightFile": "archivo2.xlsx", "rightCol": "colB" }
+  ],
+  "sheets": [
+    { "name": "Datos", "description": "Tabla principal limpia con los datos procesados" },
+    { "name": "Graficas", "description": "Gráficas nativas de Excel" }
+  ],
+  "charts": [
+    { "type": "Barras | Líneas | Pastel", "title": "Título de la gráfica", "sheet": "Graficas" }
+  ],
+  "filename": "nombre_sugerido_reporte.xlsx"
+}`;
+
+const CODE_SYSTEM = `Eres un ingeniero de datos experto en Python (pandas + openpyxl) dentro de Pyodide (WebAssembly en el navegador).
+
+ENTORNO DISPONIBLE:
+- \`archivos_bytes\`: dict { "nombre_archivo.ext": bytes } con el contenido binario exacto de cada archivo cargado.
+  - Para Excel (.xlsx/.xls): \`pd.read_excel(io.BytesIO(archivos_bytes[nombre]), sheet_name="Hoja")\` (o \`sheet_name=0\`).
+  - Para CSV (.csv): \`pd.read_csv(io.BytesIO(archivos_bytes[nombre]))\`.
+- \`exportar_xlsx(wb_o_bytes, filename="reporte.xlsx")\`: función ya inyectada que recibe un \`openpyxl.Workbook\` (o \`bytes\`/\`BytesIO\`) y lo deja listo para descargar en la UI.
+- \`exportar_graficas(lista)\`: opcional, recibe una lista de dicts \`[{"title": "...", "type": "bar|line|pie", "data": [{"name": "...", "value": 123}]}]\` para previsualizar las gráficas en pantalla.
+
+REGLAS ESTRICTAS DE CÓDIGO PYTHON:
+1. Usa \`io\`, \`pandas as pd\`, \`numpy as np\`, \`openpyxl\` y \`openpyxl.chart\` (\`BarChart\`, \`LineChart\`, \`PieChart\`, \`Reference\`), \`openpyxl.styles\` (\`Font\`, \`PatternFill\`, \`Alignment\`, \`Border\`, \`Side\`), \`openpyxl.utils\` (\`get_column_letter\`).
+2. Normaliza llaves de cruce con \`.astype(str).str.strip()\` antes de hacer \`merge\`.
+3. Convierte columnas numéricas con \`pd.to_numeric(..., errors="coerce").fillna(0)\` antes de sumar/graficar.
+4. Crea un libro de Excel profesional con \`openpyxl.Workbook()\`:
+   - Hoja de datos limpia desde la fila 1 (encabezados en fila 1, datos desde fila 2, \`ws.freeze_panes = "A2"\`, \`ws.auto_filter.ref\` y ancho de columnas autoajustado). No crees hoja \`Resumen\` salvo que el usuario la pida explícitamente.
+   - Una hoja dedicada llamada \`Graficas\` con **al menos 1 o 2 gráficas nativas de Excel** (\`ws_graf.add_chart(chart, "B2")\`) apuntando a los rangos de la hoja de datos (si la tabla es grande, agrega una tabla auxiliar oculta o resumida en columnas lejanas de \`Graficas\` o usa los primeros 15 registros agrupados).
+5. No uses \`plt.show()\` ni rutas de disco locales; al final llama SIEMPRE a \`exportar_xlsx(wb, filename)\` y llama SIEMPRE a \`exportar_graficas([{"title": "...", "type": "bar|line|pie", "data": [{"name": "...", "value": 123}]}])\` con los mismos datos que graficaste en Excel.
+6. Si \`options.anonymizePii\` es true: enmascara columnas con nombres/emails/teléfonos (iniciales para nombres, hash corto o '***' para teléfono/email).
+7. Si \`options.pivot\` tiene filas/métrica: genera una hoja \`Pivote\` con \`pd.pivot_table\` y la agregación pedida (\`sum\`, \`mean\`, \`count\`, \`median\`, o \`pct_total\`).
+8. Si \`options.periodCompare\` tiene columna periodo/métrica: calcula variación absoluta y \`%\` entre periodos y aplica relleno verde/rojo en Excel según mejora o caída.
+9. Si \`options.filters\` tiene reglas: filtra las filas antes de agrupar/graficar.
+10. Imprime con \`print(...)\` un resumen breve de filas procesadas, cruces y hojas creadas.
+11. Responde SIEMPRE un JSON válido:
+{
+  "code": "código Python COMPLETO listo para ejecutar",
+  "filename": "reporte.xlsx"
+}`;
+
+const clip = (s, n) => {
+  const str = String(s ?? "");
+  return str.length > n ? `${str.slice(0, n)}\n…[recortado]` : str;
+};
+
+async function callDeepSeek(apiKey, messages, temperature = 0.2) {
+  const response = await fetch(DEEPSEEK_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: "deepseek-chat",
+      messages,
+      temperature,
+      response_format: { type: "json_object" },
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data?.error?.message || `Error DeepSeek (${response.status})`);
+  }
+  const raw = data?.choices?.[0]?.message?.content || "{}";
+  return JSON.parse(raw);
+}
+
+module.exports = async function handler(req, res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+
+  if (req.method === "OPTIONS") return res.status(200).end();
+  if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+  if (!verifyAuth(req)) return res.status(401).json({ error: "No autorizado. Inicia sesión." });
+
+  const apiKey = process.env.DEEPSEEK_API_KEY;
+  if (!apiKey) return res.status(500).json({ error: "Falta DEEPSEEK_API_KEY en el servidor." });
+
+  try {
+    const { mode = "plan", prompt = "", schemas = [], plan = null, options = null, code = "", error = "" } = req.body || {};
+    const schemasText = JSON.stringify(schemas, null, 2);
+
+    if (mode === "plan") {
+      const result = await callDeepSeek(apiKey, [
+        { role: "system", content: PLAN_SYSTEM },
+        {
+          role: "user",
+          content: `ESQUEMAS DE ARCHIVOS:\n${clip(schemasText, 12000)}\n\nPETICIÓN DEL USUARIO:\n${prompt}`,
+        },
+      ]);
+      return res.status(200).json({ mode: "plan", plan: result });
+    }
+
+    if (mode === "generate") {
+      const result = await callDeepSeek(apiKey, [
+        { role: "system", content: CODE_SYSTEM },
+        {
+          role: "user",
+          content: `ESQUEMAS DE ARCHIVOS:\n${clip(schemasText, 12000)}\n\nPETICIÓN:\n${prompt}\n\nPLAN APROBADO:\n${JSON.stringify(plan, null, 2)}\n\nOPCIONES:\n${JSON.stringify(options || {}, null, 2)}`,
+        },
+      ], 0.1);
+      return res.status(200).json({ mode: "generate", code: result.code || "", filename: result.filename || plan?.filename || "reporte.xlsx" });
+    }
+
+    if (mode === "fix") {
+      const result = await callDeepSeek(apiKey, [
+        { role: "system", content: CODE_SYSTEM },
+        {
+          role: "user",
+          content: `ESQUEMAS DE ARCHIVOS:\n${clip(schemasText, 10000)}\n\nPLAN APROBADO:\n${JSON.stringify(plan, null, 2)}\n\nCÓDIGO CON ERROR:\n${clip(code, 8000)}\n\nERROR:\n${clip(error, 2000)}\n\nCorrige el código completo.`,
+        },
+      ], 0.1);
+      return res.status(200).json({ mode: "fix", code: result.code || "", filename: result.filename || plan?.filename || "reporte.xlsx" });
+    }
+
+    return res.status(400).json({ error: `Modo no soportado: ${mode}` });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || "Error procesando solicitud." });
+  }
+};

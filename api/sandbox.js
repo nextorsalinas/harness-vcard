@@ -1,8 +1,15 @@
 const { denyCreator, verifyAuth } = require("./_auth");
 
 const NESCODE_BASE = (
-  process.env.NESCODE_URL || "http://163.192.152.225"
+  process.env.NESCODE_URL || "https://nescode.funifay.com"
 ).replace(/\/+$/, "");
+const NESCODE_KEY = process.env.NESCODE_KEY || "";
+
+function nescodeHeaders() {
+  const h = { "Content-Type": "application/json" };
+  if (NESCODE_KEY) h["X-NesCode-Key"] = NESCODE_KEY;
+  return h;
+}
 
 async function runNesCode({
   runtime = "javascript",
@@ -12,8 +19,14 @@ async function runNesCode({
   memory_mb = 128,
 } = {}) {
   const safeRuntime = runtime === "python" ? "python" : "javascript";
-  const safeTimeout = Math.min(Math.max(Number(timeout_ms) || 3000, 500), 8000);
-  const safeMemory = Math.min(Math.max(Number(memory_mb) || 128, 32), 256);
+  // El contenedor Python tarda ~15-20 s en arrancar en la VM gratuita (e2-micro).
+  const defaultTimeout = safeRuntime === "python" ? 28000 : 3000;
+  const requested = Number(timeout_ms) || defaultTimeout;
+  const safeTimeout = Math.min(
+    Math.max(safeRuntime === "python" ? Math.max(requested, 25000) : requested, 500),
+    30000
+  );
+  const safeMemory = Math.min(Math.max(Number(memory_mb) || 256, 32), 512);
 
   let finalCode = String(code || "");
   if (!finalCode.trim()) {
@@ -26,7 +39,7 @@ async function runNesCode({
 
   const res = await fetch(`${NESCODE_BASE}/v1/execute`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: nescodeHeaders(),
     body: JSON.stringify({
       runtime: safeRuntime,
       limits: {
@@ -66,7 +79,9 @@ async function handler(req, res) {
 
   if (req.method === "GET") {
     try {
-      const healthRes = await fetch(`${NESCODE_BASE}/v1/health`);
+      const healthRes = await fetch(`${NESCODE_BASE}/v1/health`, {
+        headers: nescodeHeaders(),
+      });
       const healthData = await healthRes.json().catch(() => ({}));
       return res.status(healthRes.ok ? 200 : healthRes.status).json(healthData);
     } catch (err) {
