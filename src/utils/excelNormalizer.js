@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import { computeSha256Hex } from "./excelAudit";
+import { buildAutoChartsFromSheets, appendChartsWorksheet } from "./excelLocalCharts";
 
 const EXCEL_ERROR_RE = /^#(N\/A|REF!|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!|CALC!|SPILL!)$/i;
 const SUM_FORMULA_RE = /\b(SUM|SUBTOTAL|SUMA|SUBTOTALES)\s*\(/i;
@@ -379,8 +380,9 @@ export function normalizeWorksheet(ws, options = {}) {
   }
 
   // 6. Construir encabezados limpios y recortar columnas completamente vacías
+  // Solo usar formato "Grupo > Subcol" cuando los subencabezados se repiten o faltan; si ya son únicos, dejarlos limpios.
   const activeColIndices = [];
-  const rawColNames = [];
+  const colHeaderInfo = [];
   let emptyColsTrimmed = 0;
 
   for (let ci = 0; ci < numCols; ci++) {
@@ -394,6 +396,10 @@ export function normalizeWorksheet(ws, options = {}) {
         }
       }
     }
+    const bottomCell = grid[headerEndIdx][ci];
+    const bottomLabel =
+      bottomCell && !bottomCell.isEmptyVal ? String(bottomCell.v).trim() : "";
+
     let hasBodyData = false;
     for (let r = headerEndIdx + 1; r < numRows; r++) {
       const cell = grid[r][ci];
@@ -407,7 +413,39 @@ export function normalizeWorksheet(ws, options = {}) {
       continue;
     }
     activeColIndices.push(ci);
-    rawColNames.push(headerParts.length > 0 ? headerParts.join(" > ") : `Columna_${activeColIndices.length}`);
+    colHeaderInfo.push({ headerParts, bottomLabel });
+  }
+
+  const bottomFreq = {};
+  for (const info of colHeaderInfo) {
+    if (info.bottomLabel) {
+      const key = info.bottomLabel.toLowerCase();
+      bottomFreq[key] = (bottomFreq[key] || 0) + 1;
+    }
+  }
+
+  let usedParentPrefix = false;
+  const rawColNames = colHeaderInfo.map((info, idx) => {
+    if (info.bottomLabel && bottomFreq[info.bottomLabel.toLowerCase()] === 1) {
+      return info.bottomLabel;
+    }
+    if (info.headerParts.length > 1) usedParentPrefix = true;
+    return info.headerParts.length > 0 ? info.headerParts.join(" > ") : `Columna_${idx + 1}`;
+  });
+
+  if (multiLevelHeader && !usedParentPrefix) {
+    // La fila superior solo era agrupador visual decorativo (ej. "DATOS DE LA VENTA", "PRODUCTO", "IMPORTES")
+    const groupTexts = [];
+    for (let ci = 0; ci < numCols; ci++) {
+      const cell = grid[headerStartIdx][ci];
+      if (cell && !cell.isEmptyVal && !cell.isError) {
+        const txt = String(cell.v).trim();
+        if (txt && !groupTexts.includes(txt)) groupTexts.push(txt);
+      }
+    }
+    if (groupTexts.length > 0) titleBanners.push(groupTexts.join(" — "));
+    headerStartIdx = headerEndIdx;
+    multiLevelHeader = false;
   }
 
   // Deduplicar nombres de columnas
@@ -773,15 +811,16 @@ function summarizeSheetActions(sheetName, normMeta, stats, columns, colProfiles 
 
 /**
  * Construye un plan determinístico 100% local (0 llamadas a la IA) que resume
- * exactamente qué limpieza se aplicará al archivo activo.
+ * exactamente qué limpieza y gráficas automáticas se aplicarán al archivo activo.
  */
-export function buildLocalCleanPlan(activeFile, { includeAuditSheet = true } = {}) {
+export function buildLocalCleanPlan(activeFile, { includeAuditSheet = true, includeCharts = true } = {}) {
   if (!activeFile?.schema?.sheets?.length) return null;
   const baseName = String(activeFile.name || "reporte").replace(/\.(xlsx|xls|csv)$/i, "");
   const outFilename = `${baseName}_limpio.xlsx`;
 
   const joins = [];
   const sheets = [];
+  const previewSheetsForCharts = [];
   let totalCleanRows = 0;
   let totalFormulas = 0;
   let totalMerges = 0;
@@ -807,6 +846,39 @@ export function buildLocalCleanPlan(activeFile, { includeAuditSheet = true } = {
       name: s.sheetName,
       description: `${rowCount.toLocaleString()} filas limpias · ${s.columns.length} columnas · valores puros con formato moneda/fecha conservado`,
     });
+
+    const colMeta = {};
+    const sampleLen = s.previewRows?.length || 1;
+    for (const cp of s.profile?.colProfiles || []) {
+      colMeta[cp.name] = {
+        excelDateCells: cp.type === "fecha" ? sampleLen : 0,
+        excelCurrencyCells: cp.type === "moneda" ? sampleLen : 0,
+        excelPercentCells: cp.type === "porcentaje" ? sampleLen : 0,
+        excelNumFmt: cp.type === "moneda" ? "$#,##0.00" : cp.type === "porcentaje" ? "0.0%" : null,
+      };
+    }
+    previewSheetsForCharts.push({
+      sheetName: s.sheetName,
+      columns: s.columns || [],
+      rows: s.previewRows || [],
+      colMeta,
+    });
+  }
+
+  let planCharts = [];
+  if (includeCharts) {
+    const autoCharts = buildAutoChartsFromSheets(previewSheetsForCharts, 3);
+    if (autoCharts.length > 0) {
+      planCharts = autoCharts.map((c) => ({
+        type: c.type === "line" ? "Líneas" : "Barras",
+        title: c.title,
+        sheet: "Graficas",
+      }));
+      sheets.push({
+        name: "Graficas",
+        description: `${autoCharts.length} gráfica(s) automáticas y tablas resumen con fórmula =SUM(...)`,
+      });
+    }
   }
 
   if (includeAuditSheet) {
@@ -832,7 +904,7 @@ export function buildLocalCleanPlan(activeFile, { includeAuditSheet = true } = {
     joins,
     mappings: [],
     sheets,
-    charts: [],
+    charts: planCharts,
     filename: outFilename,
   };
 }
@@ -842,13 +914,13 @@ export function buildLocalCleanPlan(activeFile, { includeAuditSheet = true } = {
  * - Sin títulos/banners arriba, sin celdas combinadas, sin filas resumen duplicadas y sin fórmulas (solo valores puros).
  * - Conserva formato original de moneda ($#,##0.00), fecha (dd/mm/yyyy), porcentaje (0.0%) y ceros a la izquierda (@).
  * - Procesa el archivo completo (sin límite de muestreo de vista previa), 100% local en el navegador.
- * - Opcionalmente adjunta hoja Auditoria y devuelve reporte de auditoría con SHA-256.
+ * - Opcionalmente adjunta hoja Graficas (tablas resumen + =SUM + gráficas PNG) y hoja Auditoria con SHA-256.
  */
 export async function exportCleanWorkbookXlsx(
   fileName,
   buffer,
   sheetOverrides = {},
-  { includeAuditSheet = false, isAnonymized = false } = {}
+  { includeAuditSheet = false, includeCharts = false, isAnonymized = false } = {}
 ) {
   const mod = await import("exceljs");
   const ExcelJS = mod.default || mod;
@@ -867,6 +939,7 @@ export async function exportCleanWorkbookXlsx(
   outWb.created = new Date();
   let totalRows = 0;
 
+  const normalizedSheets = [];
   const auditInputs = [];
   const auditOutputs = [];
   const auditChecksums = [];
@@ -1003,6 +1076,13 @@ export async function exportCleanWorkbookXlsx(
       });
     }
 
+    normalizedSheets.push({
+      sheetName: safeName,
+      columns: norm.columns,
+      rows: norm.rows,
+      colMeta: norm.colMeta,
+    });
+
     wsOut.views = [{ state: "frozen", ySplit: 1 }];
     wsOut.autoFilter = {
       from: { row: 1, column: 1 },
@@ -1017,6 +1097,29 @@ export async function exportCleanWorkbookXlsx(
   const outName = `${baseName}_limpio.xlsx`;
   const primaryInRows = auditInputs[0]?.rows ?? totalRows;
   const primaryOutRows = auditOutputs[0]?.rows ?? totalRows;
+
+  // Adjuntar hoja Graficas con tablas resumen (=SUM) y gráficas PNG embebidas
+  let generatedCharts = [];
+  let chartFormulaCells = 0;
+  if (includeCharts) {
+    generatedCharts = buildAutoChartsFromSheets(normalizedSheets, 3);
+    if (generatedCharts.length > 0) {
+      appendChartsWorksheet(outWb, generatedCharts);
+      chartFormulaCells = generatedCharts.length;
+      auditNotes.push(
+        `Hoja "Graficas": ${generatedCharts.length} gráfica(s) generadas automáticamente (${generatedCharts
+          .map((c) => c.title)
+          .join(", ")}).`
+      );
+      auditOutputs.push({
+        sheetName: "Graficas",
+        rows: generatedCharts.reduce((acc, c) => acc + (c.data?.length || 0), 0),
+        columns: ["Categoría", "Valor", "% del total"],
+        numericSums: {},
+        formulaCells: chartFormulaCells,
+      });
+    }
+  }
 
   // Adjuntar hoja Auditoria cuando se solicita
   if (includeAuditSheet && !outWb.getWorksheet("Auditoria")) {
@@ -1101,7 +1204,7 @@ export async function exportCleanWorkbookXlsx(
     notes: auditNotes,
     checksums: auditChecksums,
     warnings: auditWarnings,
-    formulaCellsOut: 0,
+    formulaCellsOut: chartFormulaCells,
     auditSheetIncluded: Boolean(includeAuditSheet),
     code: "",
   };
@@ -1115,6 +1218,11 @@ export async function exportCleanWorkbookXlsx(
     sheetCount: outWb.worksheets.length,
     totalRows,
     audit,
+    charts: generatedCharts.map((c) => ({
+      title: c.title,
+      type: c.type,
+      data: c.data,
+    })),
   };
 }
 

@@ -229,7 +229,7 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
                     grid[rr][cc] = src_val
 
     active_cols = []
-    raw_names = []
+    col_info = []
     for ci in range(max_c):
         parts = []
         for rr in range(h_start_idx, h_end_idx + 1):
@@ -238,11 +238,28 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
                 txt = str(val).strip()
                 if txt and (not parts or parts[-1] != txt):
                     parts.append(txt)
+        b_val = grid[h_end_idx][ci]
+        bottom_lbl = str(b_val).strip() if not _is_empty_val(b_val) else ""
         has_body = any(not _is_empty_val(grid[rr][ci]) for rr in range(h_end_idx + 1, max_r))
         if not parts and not has_body:
             continue
         active_cols.append(ci)
-        raw_names.append(" > ".join(parts) if parts else f"Columna_{len(active_cols)}")
+        col_info.append((parts, bottom_lbl))
+
+    bottom_freq = {}
+    for _, b_lbl in col_info:
+        if b_lbl:
+            k_b = b_lbl.lower()
+            bottom_freq[k_b] = bottom_freq.get(k_b, 0) + 1
+
+    raw_names = []
+    for idx_ci, (parts, b_lbl) in enumerate(col_info):
+        if b_lbl and bottom_freq.get(b_lbl.lower(), 0) == 1:
+            raw_names.append(b_lbl)
+        elif parts:
+            raw_names.append(" > ".join(parts))
+        else:
+            raw_names.append(f"Columna_{idx_ci + 1}")
 
     seen_names = {}
     clean_cols = []

@@ -440,7 +440,7 @@ export default function ExcelReportBuilder() {
 
   const proceedLocalCleanPlan = () => {
     if (!activeFile) return;
-    const localPlan = buildLocalCleanPlan(activeFile, { includeAuditSheet });
+    const localPlan = buildLocalCleanPlan(activeFile, { includeAuditSheet, includeCharts: true });
     if (!localPlan) return;
     setErrorMsg("");
     setResultFile(null);
@@ -465,7 +465,7 @@ export default function ExcelReportBuilder() {
 
       // Flujo 100% local sin IA ni Pyodide cuando el usuario solo quiere limpiar el archivo
       if (plan.isLocalClean) {
-        setStatusMsg("Generando archivo Excel limpio localmente (0 llamadas IA)...");
+        setStatusMsg("Generando archivo Excel limpio y gráficas localmente (0 llamadas IA)...");
         const target =
           currentFiles.find((f) => f.name === plan.sourceFileName) || currentFiles[0];
         const clean = await exportCleanWorkbookXlsx(
@@ -474,6 +474,7 @@ export default function ExcelReportBuilder() {
           target.sheetOverrides || {},
           {
             includeAuditSheet,
+            includeCharts: true,
             isAnonymized: Boolean(target.isAnonymized),
           }
         );
@@ -486,7 +487,7 @@ export default function ExcelReportBuilder() {
           schema: previewSchema,
           isAnonymized: Boolean(target.isAnonymized),
         });
-        setResultCharts([]);
+        setResultCharts(clean.charts || []);
         setResultAudit(clean.audit);
         setResultSheetIdx(0);
         setStep("done");
@@ -1701,30 +1702,35 @@ export default function ExcelReportBuilder() {
                 </div>
               )}
 
-              <div className={`grid grid-cols-1 ${plan.isLocalClean ? "" : "md:grid-cols-2"} gap-3 text-xs`}>
-                <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5">
-                  <p className="font-semibold text-zinc-300 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-emerald-400" /> Hojas de salida
-                  </p>
-                  {(plan.sheets || []).map((s, idx) => (
-                    <div key={idx} className="text-zinc-400">
-                      <span className="text-zinc-200 font-medium">{s.name}:</span> {s.description}
+              {(() => {
+                const showChartsBox = !plan.isLocalClean || (plan.charts?.length || 0) > 0;
+                return (
+                  <div className={`grid grid-cols-1 ${showChartsBox ? "md:grid-cols-2" : ""} gap-3 text-xs`}>
+                    <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5">
+                      <p className="font-semibold text-zinc-300 flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-emerald-400" /> Hojas de salida
+                      </p>
+                      {(plan.sheets || []).map((s, idx) => (
+                        <div key={idx} className="text-zinc-400">
+                          <span className="text-zinc-200 font-medium">{s.name}:</span> {s.description}
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-                {!plan.isLocalClean && (
-                  <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5">
-                    <p className="font-semibold text-zinc-300 flex items-center gap-1.5">
-                      <BarChart3 className="w-3.5 h-3.5 text-emerald-400" /> Gráficas
-                    </p>
-                    {(plan.charts || []).map((c, idx) => (
-                      <div key={idx} className="text-zinc-400">
-                        <span className="text-zinc-200 font-medium">{c.type}:</span> {c.title} · {c.sheet}
+                    {showChartsBox && (
+                      <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5">
+                        <p className="font-semibold text-zinc-300 flex items-center gap-1.5">
+                          <BarChart3 className="w-3.5 h-3.5 text-emerald-400" /> Gráficas
+                        </p>
+                        {(plan.charts || []).map((c, idx) => (
+                          <div key={idx} className="text-zinc-400">
+                            <span className="text-zinc-200 font-medium">{c.type}:</span> {c.title} · {c.sheet}
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
 
               {!plan.isLocalClean && files.length > 1 && Array.isArray(plan.mappings) && plan.mappings.length > 0 && (
                 <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-2 text-xs">
