@@ -32,6 +32,8 @@ import {
   X,
   Copy,
   Check,
+  FileCode2,
+  Zap,
 } from "lucide-react";
 import { runExcelReportPython } from "../utils/excelReportEngine";
 import {
@@ -41,6 +43,13 @@ import {
   estimatePayloadTokens,
   extractFullSheetRows,
 } from "../utils/excelProfiler";
+import {
+  buildInputFingerprints,
+  buildRecipePayload,
+  parseRecipeOrPlanJson,
+  autoMatchRecipeFiles,
+  validateRecipeMapping,
+} from "../utils/excelAudit";
 
 const CHART_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"];
 
@@ -202,13 +211,18 @@ export default function ExcelReportBuilder() {
   const [errorMsg, setErrorMsg] = useState("");
   const [resultFile, setResultFile] = useState(null);
   const [resultCharts, setResultCharts] = useState([]);
-  const [resultTab, setResultTab] = useState("table"); // table | charts
+  const [resultAudit, setResultAudit] = useState(null);
+  const [resultTab, setResultTab] = useState("table"); // table | charts | audit
   const [resultSheetIdx, setResultSheetIdx] = useState(0);
   const [exportFormat, setExportFormat] = useState("xlsx");
   const [previewMode, setPreviewMode] = useState("clean"); // clean | raw
   const [zeroDataMode, setZeroDataMode] = useState(true);
+  const [includeAuditSheet, setIncludeAuditSheet] = useState(true);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [copiedPayload, setCopiedPayload] = useState(false);
+  const [copiedAuditCode, setCopiedAuditCode] = useState(false);
+  const [loadedRecipe, setLoadedRecipe] = useState(null);
+  const [recipeFileMapping, setRecipeFileMapping] = useState({});
   const [anonymizePii, setAnonymizePii] = useState(false);
   const [autoClean, setAutoClean] = useState(true);
   const [pivotCfg, setPivotCfg] = useState({ rows: "", cols: "", metric: "", agg: "sum" });
@@ -397,12 +411,34 @@ export default function ExcelReportBuilder() {
     });
   };
 
+  const buildAuditContext = async (currentFiles, executionMode = "ai", recipeName = null) => {
+    const inputFiles = await buildInputFingerprints(currentFiles);
+    return {
+      executedAt: new Date().toISOString(),
+      executionMode,
+      privacyMode:
+        executionMode === "recipe"
+          ? "100% local sin IA (0 bytes enviados)"
+          : zeroDataMode
+            ? "Modo Cero Datos (0 filas a la IA)"
+            : "Modo con muestra (4 filas/hoja)",
+      includeAuditSheet,
+      hasUserFilters:
+        filters.some((f) => f.col && f.val) ||
+        /\b(filtr|solo\s|únicamente|exclu|sin\s+incluir|mayores?\s+a|menores?\s+a)\b/i.test(prompt),
+      prompt: prompt.trim(),
+      recipeName,
+      inputFiles,
+    };
+  };
+
   const approveAndRun = async () => {
     if (!plan || files.length === 0) return;
     setErrorMsg("");
     setLogs([]);
     setResultFile(null);
     setResultCharts([]);
+    setResultAudit(null);
     setResultTab("table");
     setStep("running");
 
@@ -421,6 +457,7 @@ export default function ExcelReportBuilder() {
             zeroDataMode,
             anonymizePii,
             autoClean,
+            includeAuditSheet,
             pivot: pivotCfg.rows && pivotCfg.metric ? pivotCfg : null,
             periodCompare: periodCfg.periodCol && periodCfg.metricCol ? periodCfg : null,
             filters: filters.filter((f) => f.col && f.val),
@@ -439,12 +476,14 @@ export default function ExcelReportBuilder() {
       const filesMap = {};
       for (const f of currentFiles) filesMap[f.name] = f.bytes;
       const sheetConfigs = buildSheetConfigsMap(currentFiles);
+      const auditContext = await buildAuditContext(currentFiles, "ai");
 
       for (let attempt = 0; attempt < 2; attempt++) {
         const exec = await runExcelReportPython({
           code: currentCode,
           filesMap,
           sheetConfigs,
+          auditContext,
           onStatus: (_st, msg) => setStatusMsg(msg),
         });
         setLogs(exec.logs || []);
@@ -452,6 +491,7 @@ export default function ExcelReportBuilder() {
           const previewSchema = extractFileSchema(exec.file.filename, exec.file.bytes);
           setResultFile({ ...exec.file, schema: previewSchema, isAnonymized: anonymizePii });
           setResultCharts(exec.charts || []);
+          setResultAudit(exec.audit || null);
           setResultSheetIdx(0);
           setStep("done");
           return;
@@ -510,10 +550,12 @@ export default function ExcelReportBuilder() {
       const filesMap = {};
       for (const f of currentFiles) filesMap[f.name] = f.bytes;
       const sheetConfigs = buildSheetConfigsMap(currentFiles);
+      const auditContext = await buildAuditContext(currentFiles, "ai");
       const exec = await runExcelReportPython({
         code: fixData.code,
         filesMap,
         sheetConfigs,
+        auditContext,
         onStatus: (_st, msg) => setStatusMsg(msg),
       });
       setLogs(exec.logs || []);
@@ -521,6 +563,7 @@ export default function ExcelReportBuilder() {
       const previewSchema = extractFileSchema(exec.file.filename, exec.file.bytes);
       setResultFile({ ...exec.file, schema: previewSchema, isAnonymized: anonymizePii });
       setResultCharts(exec.charts || []);
+      setResultAudit(exec.audit || null);
       setResultSheetIdx(0);
       setErrorMsg("");
       setStep("done");
@@ -530,9 +573,69 @@ export default function ExcelReportBuilder() {
     }
   };
 
+  const runLoadedRecipeLocally = async () => {
+    if (!loadedRecipe?.code || files.length === 0) return;
+    setErrorMsg("");
+    setLogs([]);
+    setResultFile(null);
+    setResultCharts([]);
+    setResultAudit(null);
+    setResultTab("table");
+    setStep("running");
+    setStatusMsg("Ejecutando receta local determinística (0 llamadas IA)...");
+
+    try {
+      const currentFiles = materializeEffectiveFiles();
+      const byName = new Map(currentFiles.map((f) => [f.name, f]));
+      const rawConfigs = buildSheetConfigsMap(currentFiles);
+
+      // Mapear archivos cargados a los nombres esperados por el script de la receta
+      const filesMap = {};
+      const sheetConfigs = {};
+      const expected = loadedRecipe.expectedInputs || [];
+
+      for (const f of currentFiles) {
+        filesMap[f.name] = f.bytes;
+        sheetConfigs[f.name] = rawConfigs[f.name] || {};
+      }
+      for (const exp of expected) {
+        const assignedName = recipeFileMapping[exp.fileName];
+        const assigned = assignedName ? byName.get(assignedName) : null;
+        if (assigned) {
+          filesMap[exp.fileName] = assigned.bytes;
+          sheetConfigs[exp.fileName] = rawConfigs[assigned.name] || loadedRecipe.sheetConfigs?.[exp.fileName] || {};
+        }
+      }
+
+      const auditContext = await buildAuditContext(currentFiles, "recipe", loadedRecipe.name);
+      const exec = await runExcelReportPython({
+        code: loadedRecipe.code,
+        filesMap,
+        sheetConfigs,
+        auditContext,
+        onStatus: (_st, msg) => setStatusMsg(msg),
+      });
+      setLogs(exec.logs || []);
+      if (!exec.ok) {
+        throw new Error(exec.error || "Error ejecutando la receta local.");
+      }
+      setCode(loadedRecipe.code);
+      const previewSchema = extractFileSchema(exec.file.filename, exec.file.bytes);
+      setResultFile({ ...exec.file, schema: previewSchema, isAnonymized: anonymizePii });
+      setResultCharts(exec.charts || []);
+      setResultAudit(exec.audit || null);
+      setResultSheetIdx(0);
+      setStep("done");
+    } catch (err) {
+      setErrorMsg(humanizePythonError(err.message));
+      setStep("input");
+    }
+  };
+
   const cancelResult = () => {
     setResultFile(null);
     setResultCharts([]);
+    setResultAudit(null);
     setPlan(null);
     setStep("input");
   };
@@ -561,6 +664,7 @@ export default function ExcelReportBuilder() {
     setSelectedSheetIdx(0);
     setResultFile(null);
     setResultCharts([]);
+    setResultAudit(null);
     setPlan(null);
     setPrompt("");
     setStep("input");
@@ -686,14 +790,61 @@ export default function ExcelReportBuilder() {
     URL.revokeObjectURL(url);
   };
 
-  const exportPlanJson = () => {
-    if (!plan && !prompt.trim()) return;
-    const payload = JSON.stringify({ prompt, plan }, null, 2);
-    const blob = new Blob([payload], { type: "application/json" });
+  useEffect(() => {
+    if (!loadedRecipe?.expectedInputs?.length) return;
+    const auto = autoMatchRecipeFiles(loadedRecipe.expectedInputs, effectiveFiles);
+    setRecipeFileMapping((prev) => {
+      const next = { ...auto };
+      const available = new Set(effectiveFiles.map((f) => f.name));
+      for (const [expName, mapped] of Object.entries(prev || {})) {
+        if (mapped && available.has(mapped)) next[expName] = mapped;
+      }
+      return next;
+    });
+  }, [loadedRecipe, files]);
+
+  const exportRecipeJson = () => {
+    const activeCode = resultAudit?.code || code;
+    if (!activeCode && !plan && !prompt.trim()) return;
+    const baseName = (resultFile?.filename || plan?.filename || loadedRecipe?.name || "receta_reporte").replace(/\.xlsx$/i, "");
+    const payloadObj = activeCode
+      ? buildRecipePayload({
+          name: baseName,
+          prompt,
+          plan,
+          code: activeCode,
+          effectiveFiles,
+          sheetConfigs: buildSheetConfigsMap(effectiveFiles),
+          options: {
+            autoClean,
+            anonymizePii,
+            includeAuditSheet,
+            pivot: pivotCfg.rows && pivotCfg.metric ? pivotCfg : null,
+            periodCompare: periodCfg.periodCol && periodCfg.metricCol ? periodCfg : null,
+            filters: filters.filter((f) => f.col && f.val),
+          },
+        })
+      : { prompt, plan };
+    const blob = new Blob([JSON.stringify(payloadObj, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${(plan?.filename || "plan_reporte").replace(/\.xlsx$/i, "")}.json`;
+    a.download = activeCode ? `${baseName}.recipe.json` : `${baseName}.plan.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadAuditPython = () => {
+    const src = resultAudit?.code || code;
+    if (!src) return;
+    const baseName = (resultFile?.filename || "reporte").replace(/\.xlsx$/i, "");
+    const blob = new Blob([src], { type: "text/x-python;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${baseName}_auditoria.py`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -704,14 +855,35 @@ export default function ExcelReportBuilder() {
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
-      if (parsed.prompt) setPrompt(parsed.prompt);
-      if (parsed.plan) {
-        setPlan(parsed.plan);
-        setStep("confirm");
+      const parsed = parseRecipeOrPlanJson(text);
+      setErrorMsg("");
+      if (parsed.kind === "recipe") {
+        const rec = parsed.recipe;
+        setLoadedRecipe(rec);
+        if (rec.prompt) setPrompt(rec.prompt);
+        if (rec.plan) setPlan(rec.plan);
+        setCode(rec.code);
+        if (typeof rec.options?.includeAuditSheet === "boolean") {
+          setIncludeAuditSheet(rec.options.includeAuditSheet);
+        }
+        if (typeof rec.options?.autoClean === "boolean") {
+          setAutoClean(rec.options.autoClean);
+        }
+        if (typeof rec.options?.anonymizePii === "boolean") {
+          setAnonymizePii(rec.options.anonymizePii);
+        }
+        setRecipeFileMapping(autoMatchRecipeFiles(rec.expectedInputs, effectiveFiles));
+        setStep("input");
+      } else {
+        setLoadedRecipe(null);
+        if (parsed.prompt) setPrompt(parsed.prompt);
+        if (parsed.plan) {
+          setPlan(parsed.plan);
+          setStep("confirm");
+        }
       }
-    } catch {
-      setErrorMsg("El archivo JSON del plan no es válido.");
+    } catch (err) {
+      setErrorMsg(err?.message || "El archivo JSON de la receta o plan no es válido.");
     }
   };
 
@@ -835,16 +1007,16 @@ export default function ExcelReportBuilder() {
                 <button
                   type="button"
                   onClick={() => planInputRef.current?.click()}
-                  title="Cargar plan"
+                  title="Cargar receta o plan (.json)"
                   className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-[#27272A]"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  disabled={!plan && !prompt.trim()}
-                  onClick={exportPlanJson}
-                  title="Guardar plan"
+                  disabled={!code && !plan && !prompt.trim()}
+                  onClick={exportRecipeJson}
+                  title={code ? "Guardar receta ejecutable sin IA (.recipe.json)" : "Guardar plan (.json)"}
                   className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-[#27272A] disabled:opacity-30"
                 >
                   <Save className="w-3.5 h-3.5" />
@@ -871,6 +1043,18 @@ export default function ExcelReportBuilder() {
                     className="rounded border-[#27272A] bg-[#121214] accent-emerald-500"
                   />
                   Solo esquema (0 datos)
+                </label>
+                <label
+                  className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer select-none"
+                  title="Adjunta una pestaña Auditoria en el Excel con huellas SHA-256, sumas de control y el código Python ejecutado"
+                >
+                  <input
+                    type="checkbox"
+                    checked={includeAuditSheet}
+                    onChange={(e) => setIncludeAuditSheet(e.target.checked)}
+                    className="rounded border-[#27272A] bg-[#121214] accent-emerald-500"
+                  />
+                  Hoja Auditoría
                 </label>
                 <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer select-none">
                   <input
@@ -928,6 +1112,91 @@ export default function ExcelReportBuilder() {
             </div>
           )}
 
+          {loadedRecipe && step !== "done" && (() => {
+            const validation = validateRecipeMapping(
+              loadedRecipe.expectedInputs || [],
+              effectiveFiles,
+              recipeFileMapping
+            );
+            return (
+              <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3.5 flex flex-col gap-2.5 text-xs shrink-0">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <div>
+                      <p className="font-semibold text-emerald-300">
+                        Receta local cargada: {loadedRecipe.name} · 0 llamadas a la IA
+                      </p>
+                      <p className="text-[11px] text-zinc-400">
+                        Se ejecuta 100% en tu navegador con el script Python verificado (funciona incluso sin internet).
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={step === "running"}
+                      onClick={() => setLoadedRecipe(null)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-zinc-300 text-xs"
+                    >
+                      Quitar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={files.length === 0 || !validation.ready || step === "running"}
+                      onClick={runLoadedRecipeLocally}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-medium text-xs"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      {step === "running" ? "Ejecutando..." : "Ejecutar local (sin IA)"}
+                    </button>
+                  </div>
+                </div>
+
+                {loadedRecipe.expectedInputs?.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-emerald-500/20">
+                    {loadedRecipe.expectedInputs.map((exp) => (
+                      <div key={exp.fileName} className="inline-flex items-center gap-1.5 bg-[#121214] border border-[#27272A] rounded-lg px-2 py-1">
+                        <span className="text-zinc-400 font-mono text-[11px]">{exp.fileName}</span>
+                        <span className="text-zinc-500">←</span>
+                        <select
+                          value={recipeFileMapping[exp.fileName] || ""}
+                          onChange={(e) =>
+                            setRecipeFileMapping((prev) => ({
+                              ...prev,
+                              [exp.fileName]: e.target.value,
+                            }))
+                          }
+                          className="bg-[#141416] border border-[#27272A] rounded px-1.5 py-0.5 text-[11px] text-zinc-200"
+                        >
+                          <option value="">Selecciona archivo...</option>
+                          {effectiveFiles.map((f) => (
+                            <option key={f.name} value={f.name}>
+                              {f.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {validation.missingColumns.length > 0 && (
+                  <p className="text-[11px] text-amber-300">
+                    Aviso de columnas distintas:{" "}
+                    {validation.missingColumns
+                      .map((m) => `${m.assignedFile} no tiene [${m.missing.slice(0, 4).join(", ")}]`)
+                      .join(" · ")}
+                  </p>
+                )}
+
+                {step === "running" && (
+                  <p className="text-xs text-emerald-300 animate-pulse">{statusMsg}</p>
+                )}
+              </div>
+            );
+          })()}
+
           {step === "done" && resultFile ? (
             <div className="flex-1 min-h-0 bg-[#141416] border border-emerald-500/30 rounded-xl p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
@@ -939,16 +1208,16 @@ export default function ExcelReportBuilder() {
                     {(resultFile.bytes.length / 1024).toFixed(1)} KB
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  {resultCharts.length > 0 && (
-                    <div className="flex bg-[#121214] border border-[#27272A] rounded-lg p-0.5 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setResultTab("table")}
-                        className={`px-2.5 py-1 rounded-md ${resultTab === "table" ? "bg-[#27272A] text-white" : "text-zinc-400"}`}
-                      >
-                        Tabla
-                      </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex bg-[#121214] border border-[#27272A] rounded-lg p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setResultTab("table")}
+                      className={`px-2.5 py-1 rounded-md ${resultTab === "table" ? "bg-[#27272A] text-white" : "text-zinc-400"}`}
+                    >
+                      Tabla
+                    </button>
+                    {resultCharts.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setResultTab("charts")}
@@ -956,8 +1225,23 @@ export default function ExcelReportBuilder() {
                       >
                         Gráficas
                       </button>
-                    </div>
-                  )}
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setResultTab("audit")}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md ${
+                        resultTab === "audit" ? "bg-[#27272A] text-white" : "text-zinc-400"
+                      }`}
+                    >
+                      <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                      Auditoría
+                      {resultAudit?.warnings?.length > 0 && (
+                        <span className="ml-0.5 px-1 rounded-full bg-amber-500/20 text-amber-300 text-[10px]">
+                          {resultAudit.warnings.length}
+                        </span>
+                      )}
+                    </button>
+                  </div>
                   {resultTab === "table" && resultFile.schema?.sheets?.length > 1 && (
                     <select
                       value={resultSheetIdx}
@@ -967,6 +1251,8 @@ export default function ExcelReportBuilder() {
                         const sName = resultFile.schema.sheets[idx]?.sheetName || "";
                         if (/^gr[aá]ficas$/i.test(sName) && resultCharts.length > 0) {
                           setResultTab("charts");
+                        } else if (/^auditor[ií]a$/i.test(sName) && resultAudit) {
+                          setResultTab("audit");
                         }
                       }}
                       className="bg-[#121214] border border-[#27272A] rounded px-2 py-1 text-xs text-zinc-200"
@@ -982,6 +1268,15 @@ export default function ExcelReportBuilder() {
                     className="px-3 py-1.5 rounded-lg bg-[#27272A] hover:bg-zinc-700 text-xs font-medium"
                   >
                     Regresar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exportRecipeJson}
+                    title="Guarda esta receta verificada para re-ejecutarla después 100% local y sin llamadas a la IA"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1c1c20] border border-emerald-500/40 hover:bg-[#27272A] text-emerald-300 text-xs font-medium"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    Guardar receta
                   </button>
                   <button
                     type="button"
@@ -1011,7 +1306,198 @@ export default function ExcelReportBuilder() {
                 </div>
               </div>
 
-              {resultTab === "charts" && resultCharts.length > 0 ? (
+              {/* Barra de conciliación rápida */}
+              {resultAudit && (
+                <div className="flex items-center justify-between gap-2 flex-wrap bg-[#121214] border border-[#232326] rounded-lg px-3 py-1.5 text-[11px] text-zinc-400 shrink-0">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {resultAudit.executionMode === "recipe"
+                        ? "Receta local (0 IA)"
+                        : "Procesado localmente"}
+                    </span>
+                    <span>
+                      Conciliación:{" "}
+                      <strong className="text-zinc-200">
+                        {(resultAudit.primaryInputRows ?? 0).toLocaleString()} → {(resultAudit.primaryOutputRows ?? 0).toLocaleString()} filas
+                      </strong>
+                    </span>
+                    {resultAudit.formulaCellsOut > 0 && (
+                      <span>
+                        Fórmulas nativas: <strong className="text-zinc-200">{resultAudit.formulaCellsOut}</strong>
+                      </span>
+                    )}
+                    {resultAudit.outputSha256 && (
+                      <span className="font-mono text-zinc-500" title={`SHA-256 salida: ${resultAudit.outputSha256}`}>
+                        SHA-256: {resultAudit.outputSha256.slice(0, 10)}…
+                      </span>
+                    )}
+                  </div>
+                  {resultAudit.warnings?.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setResultTab("audit")}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/20 font-medium"
+                    >
+                      <AlertTriangle className="w-3 h-3" />
+                      {resultAudit.warnings.length} alerta(s) · Ver Auditoría
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {resultTab === "audit" ? (
+                <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-4 text-xs">
+                  {resultAudit?.warnings?.length > 0 && (
+                    <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 space-y-1 text-amber-300">
+                      <p className="font-semibold flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5" /> Alertas de conciliación
+                      </p>
+                      {resultAudit.warnings.map((w, i) => (
+                        <p key={i} className="text-[11px]">• {w}</p>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div className="bg-[#121214] border border-[#232326] rounded-xl p-3">
+                      <p className="text-[11px] text-zinc-500">Filas entrada → salida</p>
+                      <p className="text-sm font-semibold text-zinc-100 mt-0.5">
+                        {(resultAudit?.primaryInputRows ?? 0).toLocaleString()} → {(resultAudit?.primaryOutputRows ?? 0).toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="bg-[#121214] border border-[#232326] rounded-xl p-3">
+                      <p className="text-[11px] text-zinc-500">Ejecución</p>
+                      <p className="text-sm font-semibold text-emerald-400 mt-0.5">
+                        {resultAudit?.executionMode === "recipe" ? "Receta local (0 IA)" : "IA + Pyodide local"}
+                      </p>
+                    </div>
+                    <div className="bg-[#121214] border border-[#232326] rounded-xl p-3">
+                      <p className="text-[11px] text-zinc-500">Fórmulas nativas Excel</p>
+                      <p className="text-sm font-semibold text-zinc-100 mt-0.5">
+                        {resultAudit?.formulaCellsOut ?? 0}
+                      </p>
+                    </div>
+                    <div className="bg-[#121214] border border-[#232326] rounded-xl p-3">
+                      <p className="text-[11px] text-zinc-500">Sin cruce (unmatched)</p>
+                      <p className={`text-sm font-semibold mt-0.5 ${(resultAudit?.unmatchedRows || 0) > 0 ? "text-amber-400" : "text-zinc-100"}`}>
+                        {resultAudit?.unmatchedRows ?? 0}
+                      </p>
+                    </div>
+                  </div>
+
+                  {resultAudit?.checksums?.length > 0 && (
+                    <div className="bg-[#121214] border border-[#232326] rounded-xl p-3 space-y-2">
+                      <p className="font-semibold text-zinc-200">Sumas de control (Entrada vs. Salida)</p>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-[11px] border-collapse">
+                          <thead className="text-zinc-400 border-b border-[#232326]">
+                            <tr>
+                              <th className="py-1.5 pr-3">Columna</th>
+                              <th className="py-1.5 pr-3">Suma entrada</th>
+                              <th className="py-1.5 pr-3">Suma salida</th>
+                              <th className="py-1.5 pr-3">Diferencia</th>
+                              <th className="py-1.5">Estado</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#232326]">
+                            {resultAudit.checksums.map((cs) => (
+                              <tr key={cs.column}>
+                                <td className="py-1.5 pr-3 text-zinc-200 font-medium">{cs.column}</td>
+                                <td className="py-1.5 pr-3 font-mono text-zinc-300">{cs.inputSum.toLocaleString()}</td>
+                                <td className="py-1.5 pr-3 font-mono text-zinc-300">{cs.outputSum.toLocaleString()}</td>
+                                <td className="py-1.5 pr-3 font-mono text-zinc-400">{cs.diff.toLocaleString()}</td>
+                                <td className="py-1.5">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                                      cs.matched
+                                        ? "bg-emerald-500/15 text-emerald-400"
+                                        : "bg-amber-500/15 text-amber-300"
+                                    }`}
+                                  >
+                                    {cs.matched ? "CUADRA" : "DIFERENCIA"}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="bg-[#121214] border border-[#232326] rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <p className="font-semibold text-zinc-200">Huellas criptográficas (SHA-256)</p>
+                      <span className="text-[11px] text-zinc-500">
+                        {resultAudit?.executedAt ? new Date(resultAudit.executedAt).toLocaleString() : ""} · {resultAudit?.privacyMode || ""}
+                      </span>
+                    </div>
+                    <div className="space-y-1.5 text-[11px]">
+                      {(resultAudit?.inputs || []).map((inp, idx) => (
+                        <div key={idx} className="flex items-center justify-between gap-2 flex-wrap border-b border-[#232326] pb-1.5">
+                          <span className="text-zinc-300">
+                            <strong>Entrada:</strong> {inp.file} ({inp.sheet} · {inp.rows} filas)
+                          </span>
+                          <span className="font-mono text-zinc-500 break-all">{inp.sha256 || "—"}</span>
+                        </div>
+                      ))}
+                      <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                        <span className="text-emerald-400">
+                          <strong>Salida:</strong> {resultAudit?.outputFilename || resultFile.filename}
+                        </span>
+                        <span className="font-mono text-zinc-400 break-all">{resultAudit?.outputSha256 || "—"}</span>
+                      </div>
+                    </div>
+                    {(resultAudit?.filtersApplied?.length > 0 || resultAudit?.notes?.length > 0) && (
+                      <div className="pt-2 border-t border-[#232326] text-[11px] text-zinc-400 space-y-1">
+                        {resultAudit.filtersApplied?.length > 0 && (
+                          <p><strong className="text-zinc-300">Filtros aplicados:</strong> {resultAudit.filtersApplied.join(" | ")}</p>
+                        )}
+                        {resultAudit.notes?.length > 0 && (
+                          <p><strong className="text-zinc-300">Notas:</strong> {resultAudit.notes.join(" | ")}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="bg-[#121214] border border-[#232326] rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <p className="font-semibold text-zinc-200 flex items-center gap-1.5">
+                        <FileCode2 className="w-3.5 h-3.5 text-emerald-400" />
+                        Código Python exacto ejecutado (auditable y reproducible)
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const src = resultAudit?.code || code || "";
+                            navigator.clipboard?.writeText(src).then(() => {
+                              setCopiedAuditCode(true);
+                              setTimeout(() => setCopiedAuditCode(false), 1800);
+                            }).catch(() => {});
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-[11px] text-zinc-200"
+                        >
+                          {copiedAuditCode ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                          {copiedAuditCode ? "Copiado" : "Copiar"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={downloadAuditPython}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-[11px] text-zinc-200"
+                        >
+                          <Download className="w-3 h-3" />
+                          Descargar .py
+                        </button>
+                      </div>
+                    </div>
+                    <pre className="max-h-72 overflow-auto bg-[#141416] border border-[#232326] rounded-lg p-3 text-[11px] font-mono text-zinc-300 leading-relaxed">
+                      {resultAudit?.code || code || "# Sin código registrado"}
+                    </pre>
+                  </div>
+                </div>
+              ) : resultTab === "charts" && resultCharts.length > 0 ? (
                 <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar grid grid-cols-1 md:grid-cols-2 gap-4">
                   {resultCharts.map((ch, idx) => (
                     <div key={idx} className="bg-[#121214] border border-[#232326] rounded-xl p-4 h-72 flex flex-col">

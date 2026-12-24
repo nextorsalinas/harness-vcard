@@ -19,10 +19,9 @@ Documento de continuidad para retomar el desarrollo exactamente donde quedó la 
 
 **Pendientes, por prioridad**
 1. **Build Report (`/reportes-excel`) — hoja de ruta hacia producto comercial seguro y auditable (ver 4i):**
-   - **Fase 1** completada (Modo Cero Datos + Inspector de Privacidad + perfilador enriquecido + fix exportación completa CSV/JSON/PDF).
-   - **Fase 2** completada (Normalizador estructural local Capa 0 en JS + `leer_tabla_limpia` en Pyodide + vista *Tabla limpia / Hoja original* + cuadre automático contra totales originales).
-   - Siguiente: **Fase 3** (Certeza auditable: conciliación automática entrada vs. salida y `unmatched`, hoja `Auditoria` con hash SHA-256 y script Python, fórmulas nativas `=SUM`/`=SUMIFS`, más recetas reutilizables sin IA) y **Fase 4** (salida como producto independiente / BYOK / Zero Data Retention).
-   - Pendiente: probar Fases 1–2 en vivo con DeepSeek real y desplegar a Vercel.
+   - **Fases 1, 2 y 3 completadas** (Modo Cero Datos + Inspector de Privacidad + Normalizador Capa 0 + `leer_tabla_limpia` + Auditoría SHA-256 + hoja `Auditoria` automática + fórmulas nativas + **Recetas determinísticas reutilizables sin IA**).
+   - Pendiente inmediato: subir commits (`git push origin main`), desplegar a Vercel y probar Fases 1–3 en vivo con archivos reales y DeepSeek.
+   - Siguiente etapa: **Fase 4** (salida como producto comercial independiente: dominio/landing, proveedor Zero Data Retention o BYOK, planes).
 2. Seguridad: rotar la clave de DeepSeek pegada en el chat y la de `deepssek.txt`; quitar `NODE_TLS_REJECT_UNAUTHORIZED=0` del equipo; despublicar el flujo n8n "Incidencias OTC" (webhook público, ya reemplazado por `/primas`).
 3. Verificar en vivo: guion con IA de Video Studio (usa `DEEPSEEK_API_KEY` de Vercel), PDF/PowerPoint del agente RuBi Cheques, gráficos matplotlib del Notebook, cifras de Superset vs Dashboard 3.
 4. Decisión abierta: HyperFrames como servidor de renderizado para videos largos (ver 4b; falta definir hosting sin costo). Oracle: el usuario evalúa activar su plan; la VM `163.192.152.225` estaba caída y `api/sandbox.js` (NesCode) depende de ella.
@@ -165,7 +164,7 @@ Pendiente:
 
 ---
 
-## 4i. Build Report / Reportes Excel — Fase 1: Privacidad verificable y exportación completa (24/12/2026)
+## 4i. Build Report / Reportes Excel — Fases 1–3: Privacidad, Normalización Capa 0, Auditoría y Recetas sin IA (24/12/2026)
 - Visión acordada con el usuario: evolucionar `/reportes-excel` en una alternativa privada, efímera (procesamiento 100% local en navegador vía Pyodide) y auditable frente a subir archivos a ChatGPT, con miras a comercializarla como producto independiente.
 - Plan en 4 fases:
   1. **Fase 1 (completada, build OK y pruebas unitarias OK):**
@@ -178,7 +177,11 @@ Pendiente:
      - Nuevo utilitario `src/utils/excelNormalizer.js` (`normalizeWorksheet`): detecta automáticamente la fila de encabezado real (saltando banners/títulos y filas vacías), aplana encabezados multi-nivel (`Grupo > Subcol`), descombina celdas verticales solo dentro de cada rango combinado, recorta columnas separadoras vacías y notas al pie, separa filas de Totales/Subtotales (por fórmula `SUM`/`SUBTOTAL` o etiqueta `Total`) y calcula **cuadre automático** de la tabla limpia contra el Total original.
      - Paridad en Python (`src/utils/excelReportEngine.js`): helper inyectado `leer_tabla_limpia(nombre_archivo, sheet_name=None)` que lee con `openpyxl` (`data_only=True` + `data_only=False`) usando exactamente `_sheet_configs` aprobados desde la UI (`buildSheetConfigsMap`). `api/excel-report-ai.js` instruye a la IA a usar siempre `leer_tabla_limpia(...)`.
      - UI en `ExcelReportBuilder.jsx`: selector *Tabla limpia / Hoja original*, barra de normalización con ajuste manual de fila de encabezado (y clic directo en cualquier fila en vista Original), checkbox *Excluir totales* y sello verde/ámbar de cuadre contra el total original.
-  3. **Fase 3 (pendiente):** Certeza auditable (conciliación automática entrada vs. salida y `unmatched`, hoja `Auditoria` con hash SHA-256 y script Python, fórmulas nativas `=SUM`/`=SUMIFS`) + recetas reutilizables sin IA.
+  3. **Fase 3 (completada, build OK y pruebas de SHA-256/recetas/Python OK):**
+     - Nuevo utilitario `src/utils/excelAudit.js`: cálculo criptográfico `SHA-256` vía WebCrypto (`computeSha256Hex`, `buildInputFingerprints`), formato de receta determinística `arnes-excel-recipe-v1` (`buildRecipePayload`, `parseRecipeOrPlanJson`), auto-mapeo inteligente para archivos renombrados mes a mes (`autoMatchRecipeFiles`) y validación de columnas (`validateRecipeMapping`).
+     - Auditoría automática en Pyodide (`src/utils/excelReportEngine.js`): `leer_tabla_limpia` registra automáticamente filas y sumas de control de entrada; `registrar_auditoria(info)` captura `join_type`, `unmatched_rows`, `filters_applied` y notas; `exportar_xlsx` concilia automáticamente entrada vs. salida, detecta caídas de filas sin filtro, cuenta fórmulas nativas y adjunta la pestaña **`Auditoria`** al `.xlsx` (con huellas SHA-256, sumas de control y el código Python exacto ejecutado).
+     - `api/excel-report-ai.js`: instruye a usar **fórmulas nativas de Excel** (`=SUM`, `=AVERAGE`, `=SUMIFS`) en totales/pivotes/comparativos y a reportar cruces/filtros con `registrar_auditoria(...)`.
+     - UI en `ExcelReportBuilder.jsx`: checkbox `Hoja Auditoría`, botón **`Guardar receta`** (`.recipe.json`), tarjeta **Receta local cargada** con mapeo de archivos y botón **`Ejecutar local (sin IA)`** (0 llamadas de red a IA), barra de conciliación rápida y pestaña **`Auditoría`** (tarjetas KPI, sumas de control, huellas SHA-256 y visor de código Python con Copiar / Descargar `.py`).
   4. **Fase 4 (pendiente):** Empaquetado como producto independiente (dominio/landing, proveedor Zero Data Retention o BYOK, planes).
 
 ---

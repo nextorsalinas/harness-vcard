@@ -1,4 +1,5 @@
 import { loadPyodideInstance } from "./pyodideEngine";
+import { computeSha256Hex } from "./excelAudit";
 
 let packagesReady = false;
 
@@ -6,6 +7,7 @@ const PYTHON_HELPERS = `
 import io, json, re
 import pandas as pd
 import openpyxl
+from openpyxl.styles import Font, PatternFill, Alignment
 
 _SUM_FORMULA_RE = re.compile(r"\\b(SUM|SUBTOTAL|SUMA|SUBTOTALES)\\s*\\(", re.IGNORECASE)
 _TOTAL_LABEL_RE = re.compile(
@@ -15,6 +17,37 @@ _TOTAL_LABEL_RE = re.compile(
 _NUM_STR_RE = re.compile(r"^[\\$\\€\\£]?\\s*-?\\d[\\d.,]*\\s*%?$")
 _DATE_STR_RE = re.compile(r"^(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/\\-]\\d{1,2}[/\\-]\\d{2,4})")
 _FOOTNOTE_RE = re.compile(r"^(\\*|nota|fuente|observaci[oó]n|elabor[oó]|cifras)", re.IGNORECASE)
+
+_audit_inputs = []
+_audit_custom = {
+    "join_type": None,
+    "unmatched_rows": 0,
+    "filters_applied": [],
+    "notes": [],
+}
+
+def registrar_auditoria(info=None):
+    if not isinstance(info, dict):
+        return
+    if info.get("join_type"):
+        _audit_custom["join_type"] = str(info["join_type"])
+    if "unmatched_rows" in info and info["unmatched_rows"] is not None:
+        try:
+            _audit_custom["unmatched_rows"] = int(info["unmatched_rows"])
+        except Exception:
+            pass
+    if isinstance(info.get("filters_applied"), list):
+        for flt in info["filters_applied"]:
+            s = str(flt).strip()
+            if s and s not in _audit_custom["filters_applied"]:
+                _audit_custom["filters_applied"].append(s)
+    if isinstance(info.get("notes"), list):
+        for n in info["notes"]:
+            s = str(n).strip()
+            if s and s not in _audit_custom["notes"]:
+                _audit_custom["notes"].append(s)
+    elif isinstance(info.get("note"), str) and info["note"].strip():
+        _audit_custom["notes"].append(info["note"].strip())
 
 def _is_empty_val(v):
     if v is None:
@@ -37,6 +70,34 @@ def _is_num_like(v):
             return False
         return bool(_NUM_STR_RE.match(s))
     return False
+
+def _compute_df_numeric_sums(df):
+    sums = {}
+    if df is None or len(df) == 0:
+        return sums
+    for col in df.columns:
+        ser = df[col]
+        if pd.api.types.is_bool_dtype(ser):
+            continue
+        if pd.api.types.is_numeric_dtype(ser):
+            val = float(pd.to_numeric(ser, errors="coerce").fillna(0).sum())
+            sums[str(col)] = round(val, 2)
+    return sums
+
+def _record_audit_input(nombre_archivo, sheet_label, df):
+    rec = {
+        "file": str(nombre_archivo),
+        "sheet": str(sheet_label),
+        "rows": int(len(df)),
+        "columns": [str(c) for c in list(df.columns)],
+        "numericSums": _compute_df_numeric_sums(df),
+    }
+    # Evitar duplicados exactos si el script lee la misma hoja dos veces
+    for i, prev in enumerate(_audit_inputs):
+        if prev["file"] == rec["file"] and prev["sheet"] == rec["sheet"]:
+            _audit_inputs[i] = rec
+            return
+    _audit_inputs.append(rec)
 
 def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_totals=None):
     raw = archivos_bytes[nombre_archivo]
@@ -70,6 +131,7 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
                 is_tot = (0 <= first_idx <= 2 and bool(_TOTAL_LABEL_RE.match(first_txt)) and num_cnt >= 1)
                 keep_mask.append(not is_tot)
             df = df[keep_mask].reset_index(drop=True)
+        _record_audit_input(nombre_archivo, "CSV", df)
         return df
 
     # Excel (.xlsx / .xlsm): usar openpyxl data_only=True + data_only=False
@@ -77,8 +139,9 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
         wb_val = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
         wb_f = openpyxl.load_workbook(io.BytesIO(raw), data_only=False)
     except Exception:
-        # Fallback para .xls antiguo
-        return pd.read_excel(io.BytesIO(raw), sheet_name=sheet_name if sheet_name is not None else 0)
+        df_fallback = pd.read_excel(io.BytesIO(raw), sheet_name=sheet_name if sheet_name is not None else 0)
+        _record_audit_input(nombre_archivo, str(sheet_name or 0), df_fallback)
+        return df_fallback
 
     if sheet_name is None:
         ws_name = wb_val.sheetnames[0]
@@ -100,9 +163,10 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
     max_r = ws_val.max_row or 0
     max_c = ws_val.max_column or 0
     if max_r == 0 or max_c == 0:
-        return pd.DataFrame()
+        empty_df = pd.DataFrame()
+        _record_audit_input(nombre_archivo, ws_name, empty_df)
+        return empty_df
 
-    # Matriz de valores (0-indexed) y banderas de fórmula SUM/SUBTOTAL
     grid = []
     sum_flags = []
     for r in range(1, max_r + 1):
@@ -117,7 +181,6 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
         grid.append(row_vals)
         sum_flags.append(row_sums)
 
-    # Resolver celdas combinadas en banda de encabezado y cuerpo (no banners arriba)
     for m_range in list(ws_val.merged_cells.ranges):
         r1, c1, r2, c2 = m_range.min_row - 1, m_range.min_col - 1, m_range.max_row - 1, m_range.max_col - 1
         if r2 < (h_start - 1):
@@ -135,7 +198,6 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
     h_start_idx = max(0, min(max_r - 1, h_start - 1))
     h_end_idx = max(h_start_idx, min(max_r - 1, h_end - 1))
 
-    # Construir columnas activas y nombres limpios (misma lógica que JS)
     active_cols = []
     raw_names = []
     for ci in range(max_c):
@@ -159,7 +221,6 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
         seen_names[name] = cnt
         clean_cols.append(name if cnt == 1 else f"{name}_{cnt}")
 
-    # Recortar filas vacías al final y notas al pie
     end_r = max_r - 1
     saw_blank = False
     while end_r > h_end_idx:
@@ -211,10 +272,290 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
                 continue
         data_rows.append([grid[rr][ci] for ci in active_cols])
 
-    return pd.DataFrame(data_rows, columns=clean_cols)
+    df_out = pd.DataFrame(data_rows, columns=clean_cols)
+    _record_audit_input(nombre_archivo, ws_name, df_out)
+    return df_out
+
+def _inspect_workbook_outputs(wb):
+    outputs = []
+    for s_name in wb.sheetnames:
+        if s_name.lower() in ("graficas", "gráficas", "auditoria", "auditoría"):
+            continue
+        ws = wb[s_name]
+        max_r = ws.max_row or 0
+        max_c = ws.max_column or 0
+        if max_r < 1 or max_c < 1:
+            outputs.append({"sheetName": s_name, "rows": 0, "columns": [], "numericSums": {}, "formulaCells": 0})
+            continue
+        headers = []
+        for c in range(1, max_c + 1):
+            hv = ws.cell(row=1, column=c).value
+            headers.append(str(hv).strip() if hv is not None else f"Col_{c}")
+        sums = {}
+        num_counts = {}
+        data_rows = 0
+        formula_cells = 0
+        for r in range(2, max_r + 1):
+            row_vals = [ws.cell(row=r, column=c).value for c in range(1, max_c + 1)]
+            if all(_is_empty_val(v) for v in row_vals):
+                continue
+            row_has_sum_formula = any(
+                isinstance(v, str) and v.startswith("=") and bool(_SUM_FORMULA_RE.search(v))
+                for v in row_vals
+            )
+            for v in row_vals:
+                if isinstance(v, str) and v.startswith("="):
+                    formula_cells += 1
+            # No contar filas de total con fórmula SUM como filas de registro
+            first_str = next((str(v).strip() for v in row_vals if isinstance(v, str) and not v.startswith("=")), "")
+            if row_has_sum_formula or (first_str and bool(_TOTAL_LABEL_RE.match(first_str))):
+                continue
+            data_rows += 1
+            for idx_c, v in enumerate(row_vals):
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    col = headers[idx_c]
+                    sums[col] = sums.get(col, 0.0) + float(v)
+                    num_counts[col] = num_counts.get(col, 0) + 1
+        rounded_sums = {k: round(v, 2) for k, v in sums.items() if num_counts.get(k, 0) > 0}
+        outputs.append({
+            "sheetName": s_name,
+            "rows": data_rows,
+            "columns": headers,
+            "numericSums": rounded_sums,
+            "formulaCells": formula_cells,
+        })
+    return outputs
+
+def _build_audit_report(wb, filename):
+    ctx = _audit_context if isinstance(_audit_context, dict) else {}
+    outputs = _inspect_workbook_outputs(wb) if hasattr(wb, "sheetnames") else []
+    input_meta_by_name = {f.get("fileName"): f for f in (ctx.get("inputFiles") or []) if isinstance(f, dict)}
+
+    inputs_enriched = []
+    for item in _audit_inputs:
+        meta = input_meta_by_name.get(item["file"], {})
+        inputs_enriched.append({
+            **item,
+            "sha256": meta.get("sha256", ""),
+            "sizeBytes": meta.get("sizeBytes", 0),
+            "isAnonymized": bool(meta.get("isAnonymized", False)),
+        })
+
+    # Si el script no llamó a leer_tabla_limpia (ej. leyó archivos_bytes directo), al menos incluir huellas
+    if not inputs_enriched and ctx.get("inputFiles"):
+        for f in ctx.get("inputFiles"):
+            inputs_enriched.append({
+                "file": f.get("fileName", ""),
+                "sheet": "(lectura directa)",
+                "rows": f.get("rows", 0),
+                "columns": [],
+                "numericSums": {},
+                "sha256": f.get("sha256", ""),
+                "sizeBytes": f.get("sizeBytes", 0),
+                "isAnonymized": bool(f.get("isAnonymized", False)),
+            })
+
+    primary_in_rows = max((x["rows"] for x in inputs_enriched), default=0)
+    primary_out = outputs[0] if outputs else {"sheetName": "Datos", "rows": 0, "numericSums": {}, "formulaCells": 0}
+    primary_out_rows = primary_out["rows"]
+
+    # Comparar sumas de control de columnas numéricas con mismo nombre en entrada vs salida principal
+    in_sums = {}
+    for x in inputs_enriched:
+        for col, val in (x.get("numericSums") or {}).items():
+            if col not in in_sums:
+                in_sums[col] = val
+
+    checksums = []
+    for col, out_val in (primary_out.get("numericSums") or {}).items():
+        if col in in_sums:
+            in_val = in_sums[col]
+            diff = round(out_val - in_val, 2)
+            tol = max(0.02, abs(in_val) * 1e-6)
+            checksums.append({
+                "column": col,
+                "inputSum": in_val,
+                "outputSum": out_val,
+                "diff": diff,
+                "matched": abs(diff) <= tol,
+            })
+
+    warnings = []
+    unmatched = int(_audit_custom.get("unmatched_rows") or 0)
+    if unmatched > 0:
+        warnings.append(f"Se detectaron {unmatched} registros sin cruce (unmatched).")
+    has_filters = bool(ctx.get("hasUserFilters")) or len(_audit_custom.get("filters_applied") or []) > 0
+    if len(inputs_enriched) == 1 and primary_in_rows > 0 and primary_out_rows < primary_in_rows and not has_filters:
+        warnings.append(
+            f"Las filas pasaron de {primary_in_rows} (entrada) a {primary_out_rows} (salida) sin filtro explícito; verifica si hubo agrupación o descarte."
+        )
+
+    total_formulas_out = sum(o.get("formulaCells", 0) for o in outputs)
+
+    return {
+        "executedAt": ctx.get("executedAt", ""),
+        "executionMode": ctx.get("executionMode", "ai"),
+        "privacyMode": ctx.get("privacyMode", "Modo Cero Datos (0 filas a la IA)"),
+        "recipeName": ctx.get("recipeName"),
+        "outputFilename": str(filename),
+        "inputs": inputs_enriched,
+        "outputs": outputs,
+        "primaryInputRows": primary_in_rows,
+        "primaryOutputRows": primary_out_rows,
+        "joinType": _audit_custom.get("join_type"),
+        "unmatchedRows": unmatched,
+        "filtersApplied": list(_audit_custom.get("filters_applied") or []),
+        "notes": list(_audit_custom.get("notes") or []),
+        "checksums": checksums,
+        "warnings": warnings,
+        "formulaCellsOut": total_formulas_out,
+        "auditSheetIncluded": bool(ctx.get("includeAuditSheet", True)),
+        "code": str(_script_source or ""),
+    }
+
+def _append_audit_sheet(wb, report):
+    if "Auditoria" in wb.sheetnames:
+        return
+    ws = wb.create_sheet(title="Auditoria")
+
+    title_fill = PatternFill("solid", fgColor="0F172A")
+    title_font = Font(bold=True, color="FFFFFF", size=12)
+    sec_fill = PatternFill("solid", fgColor="1E293B")
+    sec_font = Font(bold=True, color="FFFFFF", size=10)
+    th_fill = PatternFill("solid", fgColor="E2E8F0")
+    th_font = Font(bold=True, color="0F172A", size=9)
+    ok_fill = PatternFill("solid", fgColor="DCFCE7")
+    warn_fill = PatternFill("solid", fgColor="FEF3C7")
+    mono_font = Font(name="Consolas", size=8, color="334155")
+
+    ws.merge_cells("A1:F1")
+    ws["A1"] = "CERTIFICADO DE AUDITORIA — BUILD REPORT (PROCESAMIENTO 100% LOCAL)"
+    ws["A1"].fill = title_fill
+    ws["A1"].font = title_font
+    ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[1].height = 24
+
+    r = 3
+    meta_rows = [
+        ("Fecha de ejecucion (UTC)", report.get("executedAt", "")),
+        ("Modo de ejecucion", "Receta local deterministica (0 llamadas IA)" if report.get("executionMode") == "recipe" else "Generado con IA + ejecucion local Pyodide"),
+        ("Privacidad", report.get("privacyMode", "")),
+        ("Archivo generado", report.get("outputFilename", "")),
+        ("Filas entrada -> salida", f"{report.get('primaryInputRows', 0)} -> {report.get('primaryOutputRows', 0)}"),
+        ("Formulas nativas Excel en salida", str(report.get("formulaCellsOut", 0))),
+    ]
+    if report.get("recipeName"):
+        meta_rows.append(("Receta utilizada", str(report["recipeName"])))
+    if report.get("joinType"):
+        meta_rows.append(("Tipo de cruce", str(report["joinType"])))
+    if report.get("unmatchedRows", 0) > 0:
+        meta_rows.append(("Registros sin cruce (unmatched)", str(report["unmatchedRows"])))
+    if report.get("filtersApplied"):
+        meta_rows.append(("Filtros aplicados", ", ".join(report["filtersApplied"])))
+
+    for k, v in meta_rows:
+        ws.cell(row=r, column=1, value=k).font = th_font
+        ws.cell(row=r, column=2, value=v)
+        r += 1
+
+    if report.get("warnings"):
+        r += 1
+        ws.cell(row=r, column=1, value="ALERTAS DE CONCILIACION").fill = warn_fill
+        ws.cell(row=r, column=1).font = th_font
+        r += 1
+        for w in report["warnings"]:
+            c = ws.cell(row=r, column=1, value=w)
+            c.fill = warn_fill
+            r += 1
+
+    # Tabla de fuentes de entrada con SHA-256
+    r += 1
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=6)
+    ws.cell(row=r, column=1, value="1. FUENTES DE ENTRADA Y HUELLAS SHA-256").fill = sec_fill
+    ws.cell(row=r, column=1).font = sec_font
+    r += 1
+    for idx_h, h in enumerate(["Archivo", "Hoja", "Filas limpias", "Anonimizado", "SHA-256", "Sumas de control"], 1):
+        cell = ws.cell(row=r, column=idx_h, value=h)
+        cell.fill = th_fill
+        cell.font = th_font
+    r += 1
+    for inp in report.get("inputs", []):
+        sums_str = ", ".join(f"{k}: {v:,.2f}" for k, v in list((inp.get("numericSums") or {}).items())[:6])
+        ws.cell(row=r, column=1, value=inp.get("file", ""))
+        ws.cell(row=r, column=2, value=inp.get("sheet", ""))
+        ws.cell(row=r, column=3, value=inp.get("rows", 0))
+        ws.cell(row=r, column=4, value="Si" if inp.get("isAnonymized") else "No")
+        ws.cell(row=r, column=5, value=inp.get("sha256", ""))
+        ws.cell(row=r, column=6, value=sums_str)
+        r += 1
+
+    # Tabla de hojas de salida
+    r += 1
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=6)
+    ws.cell(row=r, column=1, value="2. HOJAS GENERADAS Y FORMULAS NATIVAS").fill = sec_fill
+    ws.cell(row=r, column=1).font = sec_font
+    r += 1
+    for idx_h, h in enumerate(["Hoja", "Filas salida", "Columnas", "Formulas", "Sumas de control", ""], 1):
+        cell = ws.cell(row=r, column=idx_h, value=h)
+        cell.fill = th_fill
+        cell.font = th_font
+    r += 1
+    for out in report.get("outputs", []):
+        sums_str = ", ".join(f"{k}: {v:,.2f}" for k, v in list((out.get("numericSums") or {}).items())[:6])
+        ws.cell(row=r, column=1, value=out.get("sheetName", ""))
+        ws.cell(row=r, column=2, value=out.get("rows", 0))
+        ws.cell(row=r, column=3, value=len(out.get("columns") or []))
+        ws.cell(row=r, column=4, value=out.get("formulaCells", 0))
+        ws.cell(row=r, column=5, value=sums_str)
+        r += 1
+
+    # Tabla de conciliación de sumas de control
+    if report.get("checksums"):
+        r += 1
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=6)
+        ws.cell(row=r, column=1, value="3. CONCILIACION DE SUMAS DE CONTROL (ENTRADA VS SALIDA)").fill = sec_fill
+        ws.cell(row=r, column=1).font = sec_font
+        r += 1
+        for idx_h, h in enumerate(["Columna", "Suma entrada", "Suma salida", "Diferencia", "Estado", ""], 1):
+            cell = ws.cell(row=r, column=idx_h, value=h)
+            cell.fill = th_fill
+            cell.font = th_font
+        r += 1
+        for cs in report["checksums"]:
+            ws.cell(row=r, column=1, value=cs["column"])
+            ws.cell(row=r, column=2, value=cs["inputSum"])
+            ws.cell(row=r, column=3, value=cs["outputSum"])
+            ws.cell(row=r, column=4, value=cs["diff"])
+            st_cell = ws.cell(row=r, column=5, value="CUADRA" if cs["matched"] else "DIFERENCIA")
+            st_cell.fill = ok_fill if cs["matched"] else warn_fill
+            r += 1
+
+    # Código Python exacto ejecutado
+    code_lines = str(report.get("code") or "").splitlines()
+    if code_lines:
+        r += 1
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=6)
+        ws.cell(row=r, column=1, value="4. CODIGO PYTHON EXACTO EJECUTADO (AUDITABLE Y REPRODUCIBLE)").fill = sec_fill
+        ws.cell(row=r, column=1).font = sec_font
+        r += 1
+        for idx_l, line in enumerate(code_lines[:400], 1):
+            ws.cell(row=r, column=1, value=idx_l).font = mono_font
+            ws.cell(row=r, column=2, value=line).font = mono_font
+            r += 1
+
+    col_widths = {1: 28, 2: 24, 3: 14, 4: 14, 5: 38, 6: 40}
+    for col_i, width in col_widths.items():
+        ws.column_dimensions[openpyxl.utils.get_column_letter(col_i)].width = width
 
 def exportar_xlsx(wb_or_bytes, filename="reporte.xlsx"):
+    ctx = _audit_context if isinstance(_audit_context, dict) else {}
+    report = _build_audit_report(wb_or_bytes, filename)
     if hasattr(wb_or_bytes, "save"):
+        if ctx.get("includeAuditSheet", True):
+            try:
+                _append_audit_sheet(wb_or_bytes, report)
+            except Exception as exc:
+                report["warnings"].append(f"No se pudo adjuntar hoja Auditoria: {exc}")
         buf = io.BytesIO()
         wb_or_bytes.save(buf)
         data = buf.getvalue()
@@ -222,13 +563,20 @@ def exportar_xlsx(wb_or_bytes, filename="reporte.xlsx"):
         data = wb_or_bytes.getvalue()
     else:
         data = bytes(wb_or_bytes)
+    _js_exportar_auditoria(json.dumps(report, default=str))
     _js_exportar_xlsx(data, filename)
 
 def exportar_graficas(lista):
     _js_exportar_graficas(json.dumps(lista or [], default=str))
 `;
 
-export async function runExcelReportPython({ code, filesMap, sheetConfigs = {}, onStatus }) {
+export async function runExcelReportPython({
+  code,
+  filesMap,
+  sheetConfigs = {},
+  auditContext = {},
+  onStatus,
+}) {
   const pyodide = await loadPyodideInstance(onStatus);
 
   if (!packagesReady) {
@@ -253,12 +601,15 @@ export async function runExcelReportPython({ code, filesMap, sheetConfigs = {}, 
   }
   pyodide.globals.set("archivos_bytes", archivosPy);
 
-  // Inyectar configuración aprobada de normalización por archivo/hoja
-  const configsJson = JSON.stringify(sheetConfigs || {});
-  pyodide.globals.set("_sheet_configs_json", configsJson);
+  // Inyectar configuración de normalización, contexto de auditoría y código fuente
+  pyodide.globals.set("_sheet_configs_json", JSON.stringify(sheetConfigs || {}));
+  pyodide.globals.set("_audit_context_json", JSON.stringify(auditContext || {}));
+  pyodide.globals.set("_script_source", String(code || ""));
 
   let exported = null;
   let exportedCharts = [];
+  let exportedAudit = null;
+
   const exportFn = (wbOrBytes, filename = "reporte.xlsx") => {
     if (wbOrBytes && typeof wbOrBytes.save === "function") {
       throw new Error("Usa el helper exportar_xlsx(wb, filename) integrado.");
@@ -279,15 +630,27 @@ export async function runExcelReportPython({ code, filesMap, sheetConfigs = {}, 
       if (Array.isArray(parsed)) exportedCharts = parsed;
     } catch { /* ignore */ }
   });
+  pyodide.globals.set("_js_exportar_auditoria", (jsonStr) => {
+    try {
+      exportedAudit = JSON.parse(String(jsonStr || "{}"));
+    } catch { /* ignore */ }
+  });
 
-  await pyodide.runPythonAsync(`import json\n_sheet_configs = json.loads(_sheet_configs_json)\n` + PYTHON_HELPERS);
+  await pyodide.runPythonAsync(
+    `import json\n_sheet_configs = json.loads(_sheet_configs_json)\n_audit_context = json.loads(_audit_context_json)\n` +
+      PYTHON_HELPERS
+  );
 
   try {
     await pyodide.runPythonAsync(code);
     if (!exported) {
       throw new Error("El script terminó pero no llamó a exportar_xlsx(wb, filename).");
     }
-    return { ok: true, logs, file: exported, charts: exportedCharts };
+    const outputSha256 = await computeSha256Hex(exported.bytes);
+    const audit = exportedAudit
+      ? { ...exportedAudit, outputSha256 }
+      : { outputFilename: exported.filename, outputSha256, code: String(code || "") };
+    return { ok: true, logs, file: exported, charts: exportedCharts, audit };
   } catch (err) {
     return { ok: false, logs, error: err?.message || String(err) };
   } finally {
