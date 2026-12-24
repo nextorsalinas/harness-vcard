@@ -693,3 +693,122 @@ export function normalizeWorksheet(ws, options = {}) {
     },
   };
 }
+
+function excelSerialToUtcDate(serial) {
+  if (typeof serial !== "number" || !Number.isFinite(serial)) return null;
+  const ms = Math.round((serial - 25569) * 86400 * 1000);
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * Exporta todas las hojas del archivo ya normalizadas a un .xlsx limpio:
+ * - Sin títulos/banners arriba, sin celdas combinadas, sin filas resumen duplicadas y sin fórmulas (solo valores puros).
+ * - Conserva formato original de moneda ($#,##0.00), fecha (dd/mm/yyyy), porcentaje (0.0%) y ceros a la izquierda (@).
+ * - Procesa el archivo completo (sin límite de muestreo de vista previa), 100% local en el navegador.
+ */
+export async function exportCleanWorkbookXlsx(fileName, buffer, sheetOverrides = {}) {
+  const mod = await import("exceljs");
+  const ExcelJS = mod.default || mod;
+
+  const srcWb = XLSX.read(buffer, {
+    type: "array",
+    cellFormula: true,
+    cellNF: true,
+    sheetStubs: true,
+  });
+
+  const outWb = new ExcelJS.Workbook();
+  outWb.created = new Date();
+  let totalRows = 0;
+
+  for (const sheetName of srcWb.SheetNames) {
+    const wsSrc = srcWb.Sheets[sheetName];
+    const override = sheetOverrides?.[sheetName] || {};
+    const excludeTotals = override.excludeTotals !== undefined ? Boolean(override.excludeTotals) : true;
+    const headerRowOverride =
+      typeof override.headerRowOverride === "number" && override.headerRowOverride >= 1
+        ? override.headerRowOverride
+        : null;
+
+    const norm = normalizeWorksheet(wsSrc, { headerRowOverride, excludeTotals });
+    const safeName = String(sheetName || "Datos").replace(/[\*\?\:\/\\\[\]]/g, "_").slice(0, 31) || "Datos";
+    const wsOut = outWb.addWorksheet(safeName);
+
+    if (norm.columns.length === 0) continue;
+
+    // Fila 1: encabezados limpios
+    const headerRow = wsOut.addRow(norm.columns);
+    headerRow.height = 22;
+    headerRow.eachCell((cell) => {
+      cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 10 };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
+      cell.alignment = { vertical: "middle", horizontal: "left" };
+    });
+
+    const colWidths = norm.columns.map((c) => Math.max(12, Math.min(38, String(c).length + 4)));
+
+    // Filas de datos (valores puros + formato preservado)
+    for (let rIdx = 0; rIdx < norm.rows.length; rIdx++) {
+      const rowObj = norm.rows[rIdx];
+      const dispObj = norm.displayRows?.[rIdx] || rowObj;
+      const values = norm.columns.map((col) => {
+        const val = rowObj[col];
+        const meta = norm.colMeta?.[col];
+        if (val === "" || val === null || val === undefined) return null;
+        if (meta?.excelDateCells > 0 && typeof val === "number") {
+          return excelSerialToUtcDate(val) || val;
+        }
+        return val;
+      });
+      const addedRow = wsOut.addRow(values);
+      totalRows += 1;
+
+      norm.columns.forEach((col, cIdx) => {
+        const val = rowObj[col];
+        const disp = dispObj[col];
+        const meta = norm.colMeta?.[col];
+        const cell = addedRow.getCell(cIdx + 1);
+
+        const dispLen = String(disp ?? val ?? "").length;
+        if (dispLen + 3 > colWidths[cIdx]) {
+          colWidths[cIdx] = Math.min(40, dispLen + 3);
+        }
+
+        if (val === "" || val === null || val === undefined) return;
+
+        if (meta?.excelDateCells > 0 && (cell.value instanceof Date || typeof val === "number")) {
+          cell.numFmt = meta.excelNumFmt || "dd/mm/yyyy";
+        } else if (typeof val === "number" && meta?.excelNumFmt) {
+          cell.numFmt = meta.excelNumFmt;
+        } else if (typeof val === "string" && /^0\d{2,}$/.test(val.trim())) {
+          cell.numFmt = "@";
+        }
+      });
+    }
+
+    wsOut.views = [{ state: "frozen", ySplit: 1 }];
+    wsOut.autoFilter = {
+      from: { row: 1, column: 1 },
+      to: { row: Math.max(1, norm.rows.length + 1), column: norm.columns.length },
+    };
+    colWidths.forEach((w, idx) => {
+      wsOut.getColumn(idx + 1).width = w;
+    });
+  }
+
+  const outBuf = await outWb.xlsx.writeBuffer();
+  const bytes = outBuf instanceof Uint8Array ? outBuf : new Uint8Array(outBuf);
+  const baseName = String(fileName || "tabla").replace(/\.(xlsx|xls|csv)$/i, "");
+  const outName = `${baseName}_limpio.xlsx`;
+  return {
+    filename: outName,
+    bytes,
+    blob: new Blob([bytes], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }),
+    sheetCount: outWb.worksheets.length,
+    totalRows,
+  };
+}
+

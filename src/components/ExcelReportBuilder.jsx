@@ -50,6 +50,7 @@ import {
   autoMatchRecipeFiles,
   validateRecipeMapping,
 } from "../utils/excelAudit";
+import { exportCleanWorkbookXlsx } from "../utils/excelNormalizer";
 
 const CHART_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"];
 
@@ -216,6 +217,7 @@ export default function ExcelReportBuilder() {
   const [resultSheetIdx, setResultSheetIdx] = useState(0);
   const [exportFormat, setExportFormat] = useState("xlsx");
   const [previewMode, setPreviewMode] = useState("clean"); // clean | raw
+  const [exportingClean, setExportingClean] = useState(false);
   const [zeroDataMode, setZeroDataMode] = useState(true);
   const [includeAuditSheet, setIncludeAuditSheet] = useState(true);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
@@ -1854,23 +1856,53 @@ export default function ExcelReportBuilder() {
                   )}
                   <button
                     type="button"
-                    onClick={() => {
-                      const blob = new Blob([activeFile.bytes], {
-                        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                      });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement("a");
-                      a.href = url;
-                      a.download = activeFile.name;
-                      document.body.appendChild(a);
-                      a.click();
-                      a.remove();
-                      URL.revokeObjectURL(url);
+                    disabled={exportingClean}
+                    onClick={async () => {
+                      try {
+                        let blob;
+                        let outName;
+                        if (previewMode === "clean") {
+                          setExportingClean(true);
+                          const clean = await exportCleanWorkbookXlsx(
+                            activeFile.name,
+                            activeFile.bytes,
+                            activeFile.sheetOverrides || {}
+                          );
+                          blob = clean.blob;
+                          outName = clean.filename;
+                        } else {
+                          blob = new Blob([activeFile.bytes], {
+                            type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                          });
+                          outName = activeFile.name;
+                        }
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = outName;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        URL.revokeObjectURL(url);
+                      } catch (err) {
+                        setErrorMsg(err?.message || "No se pudo exportar la tabla limpia.");
+                      } finally {
+                        setExportingClean(false);
+                      }
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-xs text-zinc-200"
+                    title={
+                      previewMode === "clean"
+                        ? "Descarga un Excel limpio (sin títulos, celdas combinadas ni fórmulas; solo valores con formato de moneda y fecha conservado)"
+                        : "Descarga el archivo original sin modificar"
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] disabled:opacity-40 text-xs text-zinc-200"
                   >
                     <Download className="w-3 h-3" />
-                    Descargar
+                    {exportingClean
+                      ? "Generando..."
+                      : previewMode === "clean"
+                        ? "Descargar limpia"
+                        : "Descargar original"}
                   </button>
                 </div>
               </div>
