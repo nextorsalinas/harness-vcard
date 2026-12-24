@@ -3,10 +3,11 @@ const { verifyAuth } = require("./_auth");
 const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
 
 const PLAN_SYSTEM = `Eres un analista de datos senior experto en armar reportes ejecutivos en Excel a partir de una o varias fuentes (Excel/CSV).
-Recibes los esquemas de los archivos cargados (nombre, hojas, columnas y primeras filas de muestra) y la petición del usuario.
+Recibes los esquemas enriquecidos de los archivos cargados (nombre, hojas, columnas con tipo, almacenamiento, formato detectado y ejemplos sintéticos; en Modo Cero Datos NO se envían filas reales por privacidad) y la petición del usuario.
 
 Tu tarea es proponer un PLAN CLARO Y CONCRETO en español antes de procesar los datos.
 Catálogo de gráficas inteligente: serie temporal -> Líneas; >8 categorías -> Barras horizontales; distribución -> Histograma/Barras; correlación -> Dispersión.
+Si el esquema reporta alertas relevantes (ej. fórmulas sin valor en caché, errores Excel #N/A/#REF!, altos nulos), menciónalo brevemente en el plan o en "joins".
 Responde SIEMPRE un JSON válido con esta estructura exacta:
 {
   "summary": "Resumen de 1-2 oraciones de lo que hará el reporte.",
@@ -33,6 +34,15 @@ ENTORNO DISPONIBLE:
 - \`exportar_xlsx(wb_o_bytes, filename="reporte.xlsx")\`: función ya inyectada que recibe un \`openpyxl.Workbook\` (o \`bytes\`/\`BytesIO\`) y lo deja listo para descargar en la UI.
 - \`exportar_graficas(lista)\`: opcional, recibe una lista de dicts \`[{"title": "...", "type": "bar|line|pie", "data": [{"name": "...", "value": 123}]}]\` para previsualizar las gráficas en pantalla.
 
+ESQUEMA ENRIQUECIDO (MODO CERO DATOS):
+- Cada columna incluye \`type\`, \`storage\` ("numérico"|"texto"|"mixto"), \`format\` (ej. "DD/MM/YYYY", "$#,###.## (texto)", "7 dígitos con ceros a la izquierda") y un \`example\` **sintético** (NO es un valor real del archivo; nunca filtres literalmente por el valor de \`example\`).
+- Usa \`format\` y \`storage\` para leer y limpiar bien los datos:
+  - Si \`type == "codigo"\` o menciona ceros a la izquierda: lee la columna como texto (\`dtype={col: str}\`) o conserva ceros al normalizar llaves.
+  - Si \`type == "moneda"\` o \`porcentaje\` con \`storage != "numérico"\`: elimina símbolos (\`$\`, \`€\`, \`,\`, \`%\`, espacios) antes de \`pd.to_numeric(..., errors="coerce")\`.
+  - Si \`type == "fecha"\`: usa \`pd.to_datetime(..., dayfirst=True, errors="coerce")\` cuando \`format\` sea \`DD/MM/YYYY\` o \`DD-MM-YYYY\`.
+  - Cuando filtres texto por peticiones del usuario sin haber visto valores reales, usa comparación normalizada sin sensibilidad a mayúsculas/espacios (\`.astype(str).str.strip().str.lower().str.contains(...)\`).
+  - Limpia errores de Excel (\`#N/A\`, \`#REF!\`, \`#DIV/0!\`, \`#VALUE!\`) antes de operar con números (\`errors="coerce"\`).
+
 REGLAS ESTRICTAS DE CÓDIGO PYTHON:
 1. Usa \`io\`, \`pandas as pd\`, \`numpy as np\`, \`openpyxl\` y \`openpyxl.chart\` (\`BarChart\`, \`LineChart\`, \`PieChart\`, \`Reference\`), \`openpyxl.styles\` (\`Font\`, \`PatternFill\`, \`Alignment\`, \`Border\`, \`Side\`), \`openpyxl.utils\` (\`get_column_letter\`).
 2. Normaliza llaves de cruce con \`.astype(str).str.strip()\` antes de hacer \`merge\`.
@@ -44,7 +54,7 @@ REGLAS ESTRICTAS DE CÓDIGO PYTHON:
 6. Si \`options.anonymizePii\` es true: los archivos en \`archivos_bytes\` YA vienen anonimizados determinísticamente desde origen (ej. \`u_xxxxxxxx@anon.local\`, \`tel_xxxxxxxx\`, \`J.P._xxxxxx\`); consérvalos tal cual para que los cruces (\`merge\`) funcionen y NO los sobrescribas con \`'***'\`.
 7. Si \`options.pivot\` tiene filas/métrica: genera una hoja \`Pivote\` con \`pd.pivot_table\` y la agregación pedida (\`sum\`, \`mean\`, \`count\`, \`median\`, o \`pct_total\`).
 8. Si \`options.periodCompare\` tiene columna periodo/métrica: calcula variación absoluta y \`%\` entre periodos y aplica relleno verde/rojo en Excel según mejora o caída.
-9. Si \`options.filters\` tiene reglas: filtra las filas antes de agrupar/graficar.
+9. Si \`options.filters\` tiene reglas: filtra las filas antes de agrupar/graficar (normalizando mayúsculas/espacios al comparar texto).
 10. Si \`options.autoClean\` es true: limpia espacios (\`.str.strip()\`), convierte textos numéricos/moneda a número y descarta filas completamente vacías en columnas llave.
 11. Imprime con \`print(...)\` un resumen breve de filas procesadas, cruces y hojas creadas.
 12. Responde SIEMPRE un JSON válido:

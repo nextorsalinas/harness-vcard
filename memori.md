@@ -4,24 +4,28 @@ Documento de continuidad para retomar el desarrollo exactamente donde quedó la 
 
 ---
 
-## 0. LEER PRIMERO — Estado al 21/12/2026 y cómo continuar (Antigravity u otro agente)
+## 0. LEER PRIMERO — Estado al 24/12/2026 y cómo continuar (Antigravity u otro agente)
 
-**Dónde quedamos:** todo lo trabajado está en `main`, commiteado, desplegado en https://arnes-two.vercel.app y respaldado en GitHub (`nextorsalinas/harness-vcard`). No hay trabajo a medias. El último commit local puede ir un paso por delante de GitHub (el push lo hace el usuario). Detalle de cada módulo en las secciones 4a–4h.
+**Dónde quedamos:** todo lo trabajado está en `main`, commiteado y respaldado en GitHub (`nextorsalinas/harness-vcard`); producción en https://arnes-two.vercel.app (tras el commit de hoy queda pendiente desplegar a Vercel). Detalle de cada módulo en las secciones 4a–4i.
 
 **Reglas que no se rompen**
 - Todo a **$0/mes** (planes gratuitos). No proponer servicios de pago sin preguntar.
 - **Nunca** escribir, imprimir ni commitear secretos (`.env*`, `deepssek.txt`, tokens, contraseñas de Vercel/Superset/n8n). Pedir al usuario que los ponga en Vercel (Settings → Environment Variables).
-- Roles de acceso: `admin` / `creator` / `user` (ver 4f). `creator` solo ve QR, Notebook, Video Studio y Primas; el agente RuBi Cheques es solo `admin`.
+- Roles de acceso: `admin` / `creator` / `user` (ver 4f). `creator` solo ve QR, Notebook, Video Studio, Reportes Excel y Primas; el agente RuBi Cheques es solo `admin`.
 - Windows + PowerShell 5.1: encadenar con `;`. `npx` no funciona en este equipo: usar `node node_modules\vite\bin\vite.js build` para compilar. No hay eslint.
 - Despliegue: copia limpia del HEAD en `C:\Users\nsalinas\scratch\arnes-deploy-notebook` y `vercel --prod --yes` (ver 4h). El push a GitHub lo hace el usuario desde su terminal.
 - Archivos sin seguimiento a propósito (no commitear): `Captura de pantalla 2026-12-11 164405.png`, `arneslogo.jpeg`, `isotipo.jpeg`.
 - No iniciar servidores locales sin que el usuario lo pida; detener los que se inicien.
 
 **Pendientes, por prioridad**
-1. Seguridad: rotar la clave de DeepSeek pegada en el chat y la de `deepssek.txt`; quitar `NODE_TLS_REJECT_UNAUTHORIZED=0` del equipo; despublicar el flujo n8n "Incidencias OTC" (webhook público, ya reemplazado por `/primas`).
-2. Verificar en vivo: guion con IA de Video Studio (usa `DEEPSEEK_API_KEY` de Vercel), PDF/PowerPoint del agente RuBi Cheques, gráficos matplotlib del Notebook, cifras de Superset vs Dashboard 3.
-3. Decisión abierta: HyperFrames como servidor de renderizado para videos largos (ver 4b; falta definir hosting sin costo). Oracle: el usuario evalúa activar su plan; la VM `163.192.152.225` estaba caída y `api/sandbox.js` (NesCode) depende de ella.
-4. Mejoras posibles de Primas Dominicales: formato condicional no se lee (solo relleno de celda); si algún archivo cambia la estructura (meses en fila 2, días en filas 3-4, datos desde la fila 5) hay que ajustar `src/utils/primasDominicales.js`.
+1. **Build Report (`/reportes-excel`) — hoja de ruta hacia producto comercial seguro y auditable (ver 4i):**
+   - Fase 1 completada (Modo Cero Datos + Inspector de Privacidad + perfilador enriquecido + fix exportación completa CSV/JSON/PDF). Falta probar en vivo con DeepSeek real y desplegar.
+   - Siguiente: **Fase 2** (Normalizador estructural local para Excels "sucios": títulos, merges, fórmulas, subtotales y cuadre contra total original).
+   - Luego: **Fase 3** (Auditoría automática con conciliación + hoja `Auditoria` + fórmulas nativas + recetas reutilizables sin IA) y **Fase 4** (salida como SaaS independiente / BYOK / Zero Data Retention).
+2. Seguridad: rotar la clave de DeepSeek pegada en el chat y la de `deepssek.txt`; quitar `NODE_TLS_REJECT_UNAUTHORIZED=0` del equipo; despublicar el flujo n8n "Incidencias OTC" (webhook público, ya reemplazado por `/primas`).
+3. Verificar en vivo: guion con IA de Video Studio (usa `DEEPSEEK_API_KEY` de Vercel), PDF/PowerPoint del agente RuBi Cheques, gráficos matplotlib del Notebook, cifras de Superset vs Dashboard 3.
+4. Decisión abierta: HyperFrames como servidor de renderizado para videos largos (ver 4b; falta definir hosting sin costo). Oracle: el usuario evalúa activar su plan; la VM `163.192.152.225` estaba caída y `api/sandbox.js` (NesCode) depende de ella.
+5. Mejoras posibles de Primas Dominicales: formato condicional no se lee (solo relleno de celda); si algún archivo cambia la estructura (meses en fila 2, días en filas 3-4, datos desde la fila 5) hay que ajustar `src/utils/primasDominicales.js`.
 
 **Cómo retomar:** leer esta sección y la 4a–4h; `git log --oneline -15`; compilar con el comando de arriba antes y después de cada cambio; actualizar este archivo al terminar y hacer commit en una rama nueva o en `main` si el usuario lo pide.
 
@@ -157,6 +161,21 @@ Pendiente:
 - Pendientes de seguridad: rotar la clave de DeepSeek pegada en el chat y la de `deepssek.txt`; quitar `NODE_TLS_REJECT_UNAUTHORIZED=0` del equipo.
 - Pendientes de verificación: PDF/PowerPoint del agente RuBi Cheques en vivo, matplotlib del Notebook en el navegador, cifras de Superset vs Dashboard 3.
 - Git: todo está en `main` (GitHub al día hasta `c343add`); la rama de trabajo se eliminó. Archivos sin seguimiento a propósito: `Captura de pantalla 2026-12-11 164405.png`, `arneslogo.jpeg`, `isotipo.jpeg`.
+
+---
+
+## 4i. Build Report / Reportes Excel — Fase 1: Privacidad verificable y exportación completa (24/12/2026)
+- Visión acordada con el usuario: evolucionar `/reportes-excel` en una alternativa privada, efímera (procesamiento 100% local en navegador vía Pyodide) y auditable frente a subir archivos a ChatGPT, con miras a comercializarla como producto independiente.
+- Plan en 4 fases:
+  1. **Fase 1 (completada, build OK y pruebas unitarias OK):**
+     - Nuevo utilitario `src/utils/excelProfiler.js`: perfilado local enriquecido que detecta tipo exacto (`entero`, `decimal`, `moneda`, `porcentaje`, `fecha`, `codigo`, `booleano`, `texto`), almacenamiento (`numérico`/`texto`/`mixto`), formato (`DD/MM/YYYY` vs `MM/DD/YYYY` vs `YYYY-MM-DD`, `$#,###.##`, ceros a la izquierda, categorías), errores Excel (`#N/A`, `#REF!`, `#DIV/0!`, etc.) y fórmulas sin valor en caché (`sheetStubs: true`).
+     - **Modo Cero Datos (por defecto ON):** `buildAiSchemasPayload(..., { zeroDataMode: true })` envía solo nombres de columnas, formatos y ejemplos sintéticos — **0 filas reales** salen del navegador (ahorro significativo de tokens).
+     - **Inspector de Privacidad ("Ver envío IA"):** modal en `ExcelReportBuilder.jsx` que muestra el JSON exacto que se enviará a `/api/excel-report-ai`, tokens estimados y ahorro vs. modo con muestra, más botón copiar y cambio rápido a Modo Cero Datos.
+     - Prompts en `api/excel-report-ai.js` actualizados para aprovechar `format`/`storage`, nunca filtrar por valores sintéticos y usar coincidencias normalizadas al filtrar texto.
+     - **Fix de exportación completa:** `downloadResult` ahora usa `extractFullSheetRows(resultFile.bytes, resultSheetIdx)` para exportar todas las filas (no las 50 de vista previa) en `.csv` (con BOM UTF-8), `.json` y `.pdf` (multipágina horizontal con sanitización WinAnsi, hasta 500 filas con nota informativa).
+  2. **Fase 2 (pendiente):** Normalizador estructural local (Capa 0) para Excels "sucios" (títulos arriba, encabezados multi-nivel, celdas combinadas, subtotales/totales separados para evitar doble conteo y cuadre automático contra total original) + vista *Original / Tabla limpia*.
+  3. **Fase 3 (pendiente):** Certeza auditable (conciliación automática entrada vs. salida y `unmatched`, hoja `Auditoria` con hash SHA-256 y script Python, fórmulas nativas `=SUM`/`=SUMIFS`) + recetas reutilizables sin IA.
+  4. **Fase 4 (pendiente):** Empaquetado como producto independiente (dominio/landing, proveedor Zero Data Retention o BYOK, planes).
 
 ---
 

@@ -27,8 +27,19 @@ import {
   Layers,
   Save,
   FolderOpen,
+  ShieldCheck,
+  Eye,
+  X,
+  Copy,
+  Check,
 } from "lucide-react";
 import { runExcelReportPython } from "../utils/excelReportEngine";
+import {
+  extractFileSchema,
+  buildAiSchemasPayload,
+  estimatePayloadTokens,
+  extractFullSheetRows,
+} from "../utils/excelProfiler";
 
 const CHART_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"];
 
@@ -171,98 +182,10 @@ function humanizePythonError(raw) {
   return msg || "Error procesando el reporte.";
 }
 
-function profileSheet(rows, columns) {
-  const total = rows.length;
-  let totalNulls = 0;
-  let alertsCount = 0;
-  const colProfiles = columns.map((col) => {
-    let nulls = 0;
-    let nums = 0;
-    let dirtyNums = 0;
-    let negatives = 0;
-    let dates = 0;
-    let invalidDates = 0;
-    const seen = new Set();
-    let dups = 0;
-    for (const r of rows) {
-      const v = r[col];
-      if (v === "" || v === null || v === undefined) {
-        nulls += 1;
-        continue;
-      }
-      const s = String(v).trim();
-      if (seen.has(s)) dups += 1;
-      else seen.add(s);
-      if (typeof v === "number" || (!Number.isNaN(Number(s)) && s !== "")) {
-        nums += 1;
-        if (Number(s) < 0) negatives += 1;
-      } else if (/^[\$\€]?\s*-?\d[\d,.]*(\s*[a-zA-Z%]+)?$/.test(s)) {
-        dirtyNums += 1;
-      } else if (/^\d{4}-\d{2}-\d{2}/.test(s) || /^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(s)) {
-        const d = Date.parse(s);
-        if (Number.isNaN(d)) invalidDates += 1;
-        else dates += 1;
-      }
-    }
-    totalNulls += nulls;
-    const nonNull = Math.max(total - nulls, 1);
-    const type = (nums + dirtyNums) / nonNull > 0.7 ? "número" : (dates + invalidDates) / nonNull > 0.7 ? "fecha" : "texto";
-    const nullPct = total > 0 ? Math.round((nulls / total) * 100) : 0;
-    const issues = [];
-    if (dirtyNums > 0) issues.push(`${dirtyNums} con texto/símbolo`);
-    if (invalidDates > 0) issues.push(`${invalidDates} fechas inválidas`);
-    if (negatives > 0) issues.push(`${negatives} negativos`);
-    if (nullPct > 30) issues.push(`${nullPct}% nulos`);
-    const status = nullPct > 70 || invalidDates > 0 ? "error" : issues.length > 0 ? "warn" : "ok";
-    const hasAlert = status !== "ok";
-    if (hasAlert) alertsCount += 1;
-    return { name: col, type, nullPct, duplicates: dups, negatives, status, issues, hasAlert };
-  });
-  const avgNullPct = total > 0 && columns.length > 0 ? Math.round((totalNulls / (total * columns.length)) * 100) : 0;
-  return { totalRows: total, avgNullPct, alertsCount, colProfiles };
-}
-
-function countCsvLines(uint8) {
-  let lines = 0;
-  for (let i = 0; i < uint8.length; i++) {
-    if (uint8[i] === 10) lines += 1;
-  }
-  return Math.max(lines - 1, 0);
-}
-
-function extractFileSchema(fileName, buffer, sampleLimit = 2000) {
-  const isCsv = /\.csv$/i.test(fileName);
-  const wb = XLSX.read(buffer, { type: "array", sheetRows: sampleLimit, cellFormula: true });
-  const csvTotal = isCsv ? countCsvLines(buffer) : null;
-  const sheets = wb.SheetNames.map((sheetName) => {
-    const ws = wb.Sheets[sheetName];
-    const merges = Array.isArray(ws["!merges"]) ? ws["!merges"].length : 0;
-    let formulas = 0;
-    for (const key of Object.keys(ws)) {
-      if (key.startsWith("!")) continue;
-      if (ws[key] && ws[key].f) formulas += 1;
-    }
-    const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
-    const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" }).slice(0, 50);
-    const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
-    const profile = profileSheet(rows, columns);
-    const totalRowsReal = csvTotal !== null ? csvTotal : rows.length;
-    const isSampled = rows.length >= sampleLimit && (csvTotal === null || csvTotal > sampleLimit);
-    return {
-      sheetName,
-      columns,
-      merges,
-      formulas,
-      profile,
-      totalRowsReal,
-      isSampled,
-      sampleLimit,
-      sampleRows: rows.slice(0, 4),
-      previewRows: rows.slice(0, 50),
-      rawRows,
-    };
-  });
-  return { fileName, sheets };
+function toWinAnsi(str) {
+  return String(str ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[^\x20-\x7E\xA0-\xFF]/g, "");
 }
 
 export default function ExcelReportBuilder() {
@@ -281,6 +204,9 @@ export default function ExcelReportBuilder() {
   const [resultTab, setResultTab] = useState("table"); // table | charts
   const [resultSheetIdx, setResultSheetIdx] = useState(0);
   const [exportFormat, setExportFormat] = useState("xlsx");
+  const [zeroDataMode, setZeroDataMode] = useState(true);
+  const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [copiedPayload, setCopiedPayload] = useState(false);
   const [anonymizePii, setAnonymizePii] = useState(false);
   const [autoClean, setAutoClean] = useState(true);
   const [pivotCfg, setPivotCfg] = useState({ rows: "", cols: "", metric: "", agg: "sum" });
@@ -387,15 +313,7 @@ export default function ExcelReportBuilder() {
   );
 
   const buildCompactSchemas = (list) =>
-    list.map((f) => ({
-      fileName: f.schema.fileName,
-      sheets: f.schema.sheets.map((s) => ({
-        sheetName: s.sheetName,
-        columns: s.columns,
-        profile: s.profile,
-        sampleRows: s.sampleRows,
-      })),
-    }));
+    buildAiSchemasPayload(list, { zeroDataMode });
 
   const activeFile = effectiveFiles.find((f) => f.name === selectedFile) || effectiveFiles[0] || null;
   const activeSheet = activeFile?.schema?.sheets?.[selectedSheetIdx] || activeFile?.schema?.sheets?.[0] || null;
@@ -471,6 +389,7 @@ export default function ExcelReportBuilder() {
           prompt: prompt.trim(),
           plan,
           options: {
+            zeroDataMode,
             anonymizePii,
             autoClean,
             pivot: pivotCfg.rows && pivotCfg.metric ? pivotCfg : null,
@@ -619,37 +538,108 @@ export default function ExcelReportBuilder() {
     let blob = resultFile.blob;
     let outName = `${baseName}.xlsx`;
 
-    const rSheet = resultFile.schema?.sheets?.[resultSheetIdx] || resultFile.schema?.sheets?.[0];
-    const rows = rSheet?.previewRows || [];
+    if (exportFormat !== "xlsx") {
+      const fullSheet = extractFullSheetRows(resultFile.bytes, resultSheetIdx);
+      const rows = fullSheet.rows || [];
+      const columns = fullSheet.columns || [];
 
-    if (exportFormat === "json") {
-      blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
-      outName = `${baseName}.json`;
-    } else if (exportFormat === "csv") {
-      const ws = XLSX.utils.json_to_sheet(rows);
-      const csv = XLSX.utils.sheet_to_csv(ws);
-      blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-      outName = `${baseName}.csv`;
-    } else if (exportFormat === "pdf") {
-      const pdfDoc = await PDFDocument.create();
-      const page = pdfDoc.addPage([612, 792]);
-      const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-      const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-      page.drawText(`Reporte Ejecutivo: ${baseName}`, { x: 40, y: 745, size: 15, font: bold, color: rgb(0.1, 0.1, 0.1) });
-      page.drawText(`Hoja: ${rSheet?.sheetName || "Resumen"} | Filas: ${rSheet?.profile?.totalRows ?? rows.length}`, { x: 40, y: 722, size: 10, font, color: rgb(0.35, 0.35, 0.35) });
-      let y = 690;
-      const cols = (rSheet?.columns || []).slice(0, 5);
-      page.drawText(cols.join("  |  ").slice(0, 90), { x: 40, y, size: 9, font: bold, color: rgb(0.1, 0.1, 0.1) });
-      y -= 16;
-      for (const r of rows.slice(0, 32)) {
-        const line = cols.map((c) => String(r[c] ?? "")).join("  |  ").slice(0, 95);
-        page.drawText(line, { x: 40, y, size: 8, font, color: rgb(0.2, 0.2, 0.2) });
-        y -= 14;
-        if (y < 45) break;
+      if (exportFormat === "json") {
+        blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
+        outName = `${baseName}.json`;
+      } else if (exportFormat === "csv") {
+        const ws = XLSX.utils.json_to_sheet(rows);
+        const csv = XLSX.utils.sheet_to_csv(ws);
+        blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+        outName = `${baseName}.csv`;
+      } else if (exportFormat === "pdf") {
+        const pdfDoc = await PDFDocument.create();
+        const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+        const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+        const pageW = 792;
+        const pageH = 612;
+        const marginX = 36;
+        const cols = columns.slice(0, 7);
+        const maxPdfRows = 500;
+        const rowsToPrint = rows.slice(0, maxPdfRows);
+        const colW = Math.floor((pageW - marginX * 2) / Math.max(cols.length, 1));
+        const maxCharsPerCol = Math.max(8, Math.floor(colW / 4.8));
+
+        const addPageWithHeader = (pageNum) => {
+          const p = pdfDoc.addPage([pageW, pageH]);
+          p.drawText(toWinAnsi(`Reporte Ejecutivo: ${baseName}`).slice(0, 95), {
+            x: marginX,
+            y: pageH - 40,
+            size: 13,
+            font: bold,
+            color: rgb(0.1, 0.1, 0.1),
+          });
+          p.drawText(
+            toWinAnsi(
+              `Hoja: ${fullSheet.sheetName || "Datos"} | Filas totales: ${rows.length.toLocaleString()} | Pag. ${pageNum}`
+            ),
+            {
+              x: marginX,
+              y: pageH - 58,
+              size: 9,
+              font,
+              color: rgb(0.35, 0.35, 0.35),
+            }
+          );
+          let x = marginX;
+          for (const c of cols) {
+            p.drawText(toWinAnsi(c).slice(0, maxCharsPerCol), {
+              x,
+              y: pageH - 82,
+              size: 8.5,
+              font: bold,
+              color: rgb(0.1, 0.1, 0.1),
+            });
+            x += colW;
+          }
+          return { page: p, y: pageH - 98 };
+        };
+
+        let pageNum = 1;
+        let { page, y } = addPageWithHeader(pageNum);
+
+        for (const r of rowsToPrint) {
+          if (y < 46) {
+            pageNum += 1;
+            ({ page, y } = addPageWithHeader(pageNum));
+          }
+          let x = marginX;
+          for (const c of cols) {
+            page.drawText(toWinAnsi(r[c] ?? "").slice(0, maxCharsPerCol), {
+              x,
+              y,
+              size: 8,
+              font,
+              color: rgb(0.2, 0.2, 0.2),
+            });
+            x += colW;
+          }
+          y -= 13;
+        }
+
+        if (rows.length > maxPdfRows) {
+          page.drawText(
+            toWinAnsi(
+              `Mostrando las primeras ${maxPdfRows} de ${rows.length.toLocaleString()} filas. Descarga en .xlsx o .csv para la tabla completa.`
+            ),
+            {
+              x: marginX,
+              y: 24,
+              size: 8,
+              font: bold,
+              color: rgb(0.45, 0.25, 0.1),
+            }
+          );
+        }
+
+        const pdfBytes = await pdfDoc.save();
+        blob = new Blob([pdfBytes], { type: "application/pdf" });
+        outName = `${baseName}.pdf`;
       }
-      const pdfBytes = await pdfDoc.save();
-      blob = new Blob([pdfBytes], { type: "application/pdf" });
-      outName = `${baseName}.pdf`;
     }
 
     const url = URL.createObjectURL(blob);
@@ -693,13 +683,34 @@ export default function ExcelReportBuilder() {
 
   return (
     <div className="h-full flex flex-col text-zinc-100 gap-4">
-      <header className="flex items-center justify-between border-b border-[#232326] pb-3 shrink-0">
-        <div className="flex items-center gap-2.5">
+      <header className="flex items-center justify-between gap-2 flex-wrap border-b border-[#232326] pb-3 shrink-0">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <div className="w-9 h-9 rounded-xl bg-[#1c1c20] border border-[#27272A] flex items-center justify-center text-emerald-400">
             <FileSpreadsheet className="w-4 h-4" />
           </div>
           <h1 className="text-lg font-semibold tracking-tight">Build Report</h1>
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
+              zeroDataMode
+                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                : "bg-amber-500/10 border-amber-500/30 text-amber-300"
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            {zeroDataMode ? "Modo Cero Datos · 0 filas a la IA" : "Envía muestra (4 filas/hoja)"}
+          </span>
         </div>
+        {files.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowPrivacyModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-xs text-zinc-200 transition-colors"
+            title="Inspecciona el JSON exacto que se enviará a la IA antes de ejecutar"
+          >
+            <Eye className="w-3.5 h-3.5 text-emerald-400" />
+            Ver envío IA
+          </button>
+        )}
         <input
           ref={inputRef}
           type="file"
@@ -813,8 +824,20 @@ export default function ExcelReportBuilder() {
               placeholder="Describe el reporte que necesitas generar..."
               className="w-full bg-[#121214] border border-[#27272A] rounded-lg p-3 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-emerald-500 resize-none"
             />
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-3">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <label
+                  className="inline-flex items-center gap-1.5 text-xs text-emerald-400 cursor-pointer select-none font-medium"
+                  title="Envía solo nombres de columnas, tipos, formatos detectados y ejemplos sintéticos. Ninguna fila real sale de tu navegador."
+                >
+                  <input
+                    type="checkbox"
+                    checked={zeroDataMode}
+                    onChange={(e) => setZeroDataMode(e.target.checked)}
+                    className="rounded border-[#27272A] bg-[#121214] accent-emerald-500"
+                  />
+                  Solo esquema (0 datos)
+                </label>
                 <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -824,24 +847,29 @@ export default function ExcelReportBuilder() {
                   />
                   Corregir al vuelo
                 </label>
-                <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer select-none">
+                <label
+                  className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer select-none"
+                  title="Enmascara correos, teléfonos, RFC y nombres en los datos y en el reporte generado"
+                >
                   <input
                     type="checkbox"
                     checked={anonymizePii}
                     onChange={(e) => setAnonymizePii(e.target.checked)}
                     className="rounded border-[#27272A] bg-[#121214]"
                   />
-                  Modo anónimo
+                  Anonimizar PII
                 </label>
               </div>
-              <button
-                type="button"
-                disabled={files.length === 0 || !prompt.trim() || step === "planning" || step === "running"}
-                onClick={requestPlan}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-medium"
-              >
-                {step === "planning" ? "Diseñando..." : "Construir"}
-              </button>
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  disabled={files.length === 0 || !prompt.trim() || step === "planning" || step === "running"}
+                  onClick={requestPlan}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-medium"
+                >
+                  {step === "planning" ? "Diseñando..." : "Construir"}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1242,7 +1270,7 @@ export default function ExcelReportBuilder() {
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   Vista previa · {activeFile.name}
                 </h2>
-                <div className="flex items-center gap-3 text-[11px] text-zinc-400">
+                <div className="flex items-center gap-3 flex-wrap text-[11px] text-zinc-400">
                   {activeFile.isAnonymized && (
                     <span className="text-emerald-400 font-medium">
                       Anonimizado{activeFile.maskedCols?.length ? ` · ${activeFile.maskedCols.length} cols PII` : ""}
@@ -1252,6 +1280,16 @@ export default function ExcelReportBuilder() {
                   <span>Nulos: <strong className="text-zinc-200">{activeSheet.profile?.avgNullPct ?? 0}%</strong></span>
                   {activeSheet.profile?.alertsCount > 0 && (
                     <span className="text-amber-400">Alertas: <strong>{activeSheet.profile.alertsCount}</strong></span>
+                  )}
+                  {activeSheet.excelErrors > 0 && (
+                    <span className="text-red-400" title="Celdas con errores de Excel (#N/A, #REF!, #DIV/0!, #VALUE!)">
+                      Errores Excel: <strong>{activeSheet.excelErrors}</strong>
+                    </span>
+                  )}
+                  {activeSheet.uncachedFormulas > 0 && (
+                    <span className="text-amber-400" title="Fórmulas guardadas sin valor calculado en caché">
+                      Fórmulas sin caché: <strong>{activeSheet.uncachedFormulas}</strong>
+                    </span>
                   )}
                   {activeSheet.merges > 0 && (
                     <span>Celdas combinadas: <strong className="text-zinc-200">{activeSheet.merges}</strong></span>
@@ -1335,10 +1373,18 @@ export default function ExcelReportBuilder() {
                                 : cp?.status === "warn"
                                   ? "bg-amber-400"
                                   : "bg-emerald-400";
+                            const tooltipParts = cp
+                              ? [
+                                  cp.type,
+                                  cp.format,
+                                  cp.storage ? `almacenado como ${cp.storage}` : null,
+                                  ...(cp.issues || []),
+                                ].filter(Boolean)
+                              : [];
                             return (
                               <th
                                 key={col}
-                                title={cp?.issues?.length ? cp.issues.join(", ") : "OK"}
+                                title={tooltipParts.length ? tooltipParts.join(" · ") : "OK"}
                                 className="px-2.5 py-1.5 border-b border-[#232326] font-medium whitespace-nowrap"
                               >
                                 <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle ${dotColor}`} />
@@ -1381,6 +1427,104 @@ export default function ExcelReportBuilder() {
           )}
         </section>
       </div>
+
+      {showPrivacyModal && (() => {
+        const previewSchemas = buildAiSchemasPayload(effectiveFiles, { zeroDataMode });
+        const previewPayload = {
+          mode: "plan",
+          prompt: prompt.trim() || "(escribe tus indicaciones)",
+          schemas: previewSchemas,
+        };
+        const previewJson = JSON.stringify(previewPayload, null, 2);
+        const estTokens = estimatePayloadTokens(previewJson);
+        const withSampleTokens = zeroDataMode
+          ? estimatePayloadTokens({
+              ...previewPayload,
+              schemas: buildAiSchemasPayload(effectiveFiles, { zeroDataMode: false }),
+            })
+          : estTokens;
+        const savedPct =
+          zeroDataMode && withSampleTokens > estTokens
+            ? Math.round(((withSampleTokens - estTokens) / withSampleTokens) * 100)
+            : 0;
+
+        return (
+          <div
+            onClick={() => setShowPrivacyModal(false)}
+            className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-3xl bg-[#141416] border border-[#27272A] rounded-2xl p-5 flex flex-col gap-3 max-h-[85vh] shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className={`w-4 h-4 ${zeroDataMode ? "text-emerald-400" : "text-amber-400"}`} />
+                  <h3 className="text-sm font-semibold text-zinc-100">
+                    Inspector de Privacidad — Envío exacto a la IA
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPrivacyModal(false)}
+                  className="p-1 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-[#27272A]"
+                  title="Cerrar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {zeroDataMode ? (
+                <div className="rounded-lg px-3 py-2 text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                  <strong>Modo Cero Datos activo:</strong> 0 filas reales salen de tu navegador. Solo se envían nombres de columnas, tipos, formatos detectados y ejemplos sintéticos. El procesamiento completo corre localmente en tu equipo.
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2 flex-wrap rounded-lg px-3 py-2 text-xs bg-amber-500/10 border border-amber-500/30 text-amber-300">
+                  <span>
+                    <strong>Modo con muestra:</strong> se enviarán hasta 4 filas por hoja{anonymizePii ? " (con PII anonimizado)" : ""}.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setZeroDataMode(true)}
+                    className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-medium shrink-0"
+                  >
+                    Activar Modo Cero Datos
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-zinc-400">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span>Archivos: <strong className="text-zinc-200">{effectiveFiles.length}</strong></span>
+                  <span>Tokens estimados: <strong className="text-zinc-200">~{estTokens.toLocaleString()}</strong></span>
+                  {savedPct > 0 && (
+                    <span className="text-emerald-400 font-medium">
+                      ~{savedPct}% menos tokens vs. enviar muestra
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(previewJson).then(() => {
+                      setCopiedPayload(true);
+                      setTimeout(() => setCopiedPayload(false), 1800);
+                    }).catch(() => {});
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-xs text-zinc-200"
+                >
+                  {copiedPayload ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedPayload ? "Copiado" : "Copiar JSON"}
+                </button>
+              </div>
+
+              <pre className="flex-1 min-h-0 overflow-auto bg-[#121214] border border-[#232326] rounded-xl p-3 text-[11px] font-mono text-zinc-300 leading-relaxed">
+                {previewJson}
+              </pre>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
