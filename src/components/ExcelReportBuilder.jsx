@@ -58,6 +58,57 @@ import {
 
 const CHART_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"];
 
+function detectChartValueKind(ch) {
+  if (!ch) return "number";
+  if (ch.isCurrency === true || /[\$\€\£]/.test(String(ch.numFmt || ""))) return "currency";
+  if (ch.isPercent === true || String(ch.numFmt || "").includes("%")) return "percent";
+  const label = `${ch.metricCol || ""} ${ch.title || ""}`;
+  if (/(%|porcentaje|tasa|participaci[oó]n)/i.test(label)) return "percent";
+  if (
+    /(total|importe|monto|venta|subtotal|iva|precio|ingreso|facturaci[oó]n|utilidad|ganancia|costo|sueldo|saldo|pago|presupuesto|gasto|mxn|usd|\$)/i.test(
+      label
+    ) &&
+    !/^(cantidad|unidades|conteo|n[úu]mero|folios|tickets|piezas)\b/i.test(label.trim())
+  ) {
+    return "currency";
+  }
+  return "number";
+}
+
+function formatChartAxisValue(val, kind) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return String(val ?? "");
+  if (kind === "percent") {
+    const pct = Math.abs(num) <= 1 ? num * 100 : num;
+    return `${pct.toFixed(0)}%`;
+  }
+  const abs = Math.abs(num);
+  const prefix = kind === "currency" ? "$" : "";
+  if (abs === 0) return `${prefix}0`;
+  if (abs >= 1_000_000) {
+    const m = num / 1_000_000;
+    return `${prefix}${Number.isInteger(m) ? m.toFixed(0) : m.toFixed(1)}M`;
+  }
+  if (abs >= 1_000) {
+    const k = num / 1_000;
+    return `${prefix}${Number.isInteger(k) ? k.toFixed(0) : k.toFixed(0)}k`;
+  }
+  return `${prefix}${num.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+}
+
+function formatChartTooltipValue(val, kind) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return String(val ?? "");
+  if (kind === "currency") {
+    return `$${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  if (kind === "percent") {
+    const pct = Math.abs(num) <= 1 ? num * 100 : num;
+    return `${pct.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 2 })}%`;
+  }
+  return num.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
 function hashShort(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -1571,41 +1622,67 @@ export default function ExcelReportBuilder() {
                 </div>
               ) : resultTab === "charts" && resultCharts.length > 0 ? (
                 <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {resultCharts.map((ch, idx) => (
-                    <div key={idx} className="bg-[#121214] border border-[#232326] rounded-xl p-4 h-72 flex flex-col">
-                      <p className="text-xs font-medium text-zinc-200 mb-2">{ch.title || `Gráfica ${idx + 1}`}</p>
-                      <div className="flex-1 min-h-0">
-                        <ResponsiveContainer width="100%" height="100%">
-                          {ch.type === "line" ? (
-                            <LineChart data={ch.data || []}>
-                              <CartesianGrid strokeDasharray="3 3" stroke="#27272A" />
-                              <XAxis dataKey="name" stroke="#71717a" fontSize={11} />
-                              <YAxis stroke="#71717a" fontSize={11} />
-                              <Tooltip contentStyle={{ backgroundColor: "#141416", borderColor: "#27272A" }} />
-                              <Line type="monotone" dataKey="value" stroke="#10b981" strokeWidth={2} />
-                            </LineChart>
-                          ) : ch.type === "pie" ? (
-                            <PieChart>
-                              <Tooltip contentStyle={{ backgroundColor: "#141416", borderColor: "#27272A" }} />
-                              <Pie data={ch.data || []} dataKey="value" nameKey="name" outerRadius={80}>
-                                {(ch.data || []).map((_, i) => (
-                                  <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
-                                ))}
-                              </Pie>
-                            </PieChart>
-                          ) : (
-                            <BarChart data={ch.data || []}>
-                              <CartesianGrid strokeDasharray="3 3" stroke="#27272A" />
-                              <XAxis dataKey="name" stroke="#71717a" fontSize={11} />
-                              <YAxis stroke="#71717a" fontSize={11} />
-                              <Tooltip contentStyle={{ backgroundColor: "#141416", borderColor: "#27272A" }} />
-                              <Bar dataKey="value" fill="#10b981" radius={[4, 4, 0, 0]} />
-                            </BarChart>
-                          )}
-                        </ResponsiveContainer>
+                  {resultCharts.map((ch, idx) => {
+                    const valKind = detectChartValueKind(ch);
+                    const seriesLabel = ch.metricCol || (valKind === "currency" ? "Monto" : "Valor");
+                    const tooltipProps = {
+                      formatter: (val) => [formatChartTooltipValue(val, valKind), seriesLabel],
+                      contentStyle: {
+                        backgroundColor: "#141416",
+                        borderColor: "#27272A",
+                        borderRadius: "8px",
+                        fontSize: "12px",
+                      },
+                      labelStyle: { color: "#e4e4e7", fontWeight: 600, marginBottom: "2px" },
+                      itemStyle: { color: "#10b981" },
+                    };
+                    const xInterval = (ch.data?.length || 0) <= 6 ? 0 : "preserveStartEnd";
+                    return (
+                      <div key={idx} className="bg-[#121214] border border-[#232326] rounded-xl p-4 h-72 flex flex-col">
+                        <p className="text-xs font-medium text-zinc-200 mb-2">{ch.title || `Gráfica ${idx + 1}`}</p>
+                        <div className="flex-1 min-h-0">
+                          <ResponsiveContainer width="100%" height="100%">
+                            {ch.type === "line" ? (
+                              <LineChart data={ch.data || []} margin={{ top: 6, right: 12, left: 4, bottom: 2 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#27272A" />
+                                <XAxis dataKey="name" stroke="#71717a" fontSize={10} interval={xInterval} />
+                                <YAxis
+                                  stroke="#71717a"
+                                  fontSize={10}
+                                  width={64}
+                                  tickFormatter={(v) => formatChartAxisValue(v, valKind)}
+                                />
+                                <Tooltip {...tooltipProps} />
+                                <Line type="monotone" dataKey="value" stroke="#10b981" strokeWidth={2} />
+                              </LineChart>
+                            ) : ch.type === "pie" ? (
+                              <PieChart>
+                                <Tooltip {...tooltipProps} />
+                                <Pie data={ch.data || []} dataKey="value" nameKey="name" outerRadius={80}>
+                                  {(ch.data || []).map((_, i) => (
+                                    <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
+                                  ))}
+                                </Pie>
+                              </PieChart>
+                            ) : (
+                              <BarChart data={ch.data || []} margin={{ top: 6, right: 12, left: 4, bottom: 2 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#27272A" />
+                                <XAxis dataKey="name" stroke="#71717a" fontSize={10} interval={xInterval} />
+                                <YAxis
+                                  stroke="#71717a"
+                                  fontSize={10}
+                                  width={64}
+                                  tickFormatter={(v) => formatChartAxisValue(v, valKind)}
+                                />
+                                <Tooltip {...tooltipProps} cursor={{ fill: "rgba(255, 255, 255, 0.06)" }} />
+                                <Bar dataKey="value" fill="#10b981" radius={[4, 4, 0, 0]} />
+                              </BarChart>
+                            )}
+                          </ResponsiveContainer>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (() => {
                 const rSheet = resultFile.schema?.sheets?.[resultSheetIdx] || resultFile.schema?.sheets?.[0];

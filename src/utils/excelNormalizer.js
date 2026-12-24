@@ -1221,6 +1221,9 @@ export async function exportCleanWorkbookXlsx(
     charts: generatedCharts.map((c) => ({
       title: c.title,
       type: c.type,
+      metricCol: c.metricCol,
+      isCurrency: Boolean(c.isCurrency),
+      numFmt: c.numFmt || null,
       data: c.data,
     })),
   };
