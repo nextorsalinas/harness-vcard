@@ -677,7 +677,9 @@ export default function ExcelReportBuilder() {
     let outName = `${baseName}.xlsx`;
 
     if (exportFormat !== "xlsx") {
-      const fullSheet = extractFullSheetRows(resultFile.bytes, resultSheetIdx);
+      const fullSheet = extractFullSheetRows(resultFile.bytes, resultSheetIdx, {
+        formatted: exportFormat === "pdf",
+      });
       const rows = fullSheet.rows || [];
       const columns = fullSheet.columns || [];
 
@@ -1576,7 +1578,7 @@ export default function ExcelReportBuilder() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#232326]">
-                          {(rSheet.previewRows || []).map((row, rIdx) => (
+                          {(rSheet.previewDisplayRows || rSheet.previewRows || []).map((row, rIdx) => (
                             <tr key={rIdx} className="hover:bg-[#1c1c20]/50">
                               {rSheet.columns.map((col) => (
                                 <td key={col} className="px-2.5 py-1.5 text-zinc-400 whitespace-nowrap max-w-[180px] truncate">
@@ -2095,24 +2097,28 @@ export default function ExcelReportBuilder() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#232326]">
-                        {(activeSheet.previewRows || []).map((row, rIdx) => (
-                          <tr key={rIdx} className="hover:bg-[#1c1c20]/50">
-                            {activeSheet.columns.map((col) => {
-                              const val = row[col];
-                              const isNeg = typeof val === "number" && val < 0;
-                              return (
-                                <td
-                                  key={col}
-                                  className={`px-2.5 py-1.5 whitespace-nowrap max-w-[180px] truncate ${
-                                    isNeg ? "text-amber-400" : "text-zinc-400"
-                                  }`}
-                                >
-                                  {String(val ?? "")}
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        ))}
+                        {(activeSheet.previewRows || []).map((row, rIdx) => {
+                          const dispRow = activeSheet.previewDisplayRows?.[rIdx] || row;
+                          return (
+                            <tr key={rIdx} className="hover:bg-[#1c1c20]/50">
+                              {activeSheet.columns.map((col) => {
+                                const val = row[col];
+                                const dispVal = dispRow[col];
+                                const isNeg = typeof val === "number" && val < 0;
+                                return (
+                                  <td
+                                    key={col}
+                                    className={`px-2.5 py-1.5 whitespace-nowrap max-w-[180px] truncate ${
+                                      isNeg ? "text-amber-400" : "text-zinc-400"
+                                    }`}
+                                  >
+                                    {String(dispVal ?? "")}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

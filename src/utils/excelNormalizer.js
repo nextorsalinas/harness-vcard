@@ -2,8 +2,11 @@ import * as XLSX from "xlsx";
 
 const EXCEL_ERROR_RE = /^#(N\/A|REF!|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!|CALC!|SPILL!)$/i;
 const SUM_FORMULA_RE = /\b(SUM|SUBTOTAL|SUMA|SUBTOTALES)\s*\(/i;
+const SUMMARY_FORMULA_RE = /\b(SUM|SUBTOTAL|SUMA|SUBTOTALES|AVERAGE|PROMEDIO|MAX|MIN|MEDIAN|MEDIANA|COUNT|COUNTA|CONTAR|CONTARA)\s*\(/i;
 const TOTAL_LABEL_RE =
-  /^(gran\s+)?(sub\s*-?\s*)?total(\s+general|\s+global|\s+final|\s+acumulado|\s+neto|\s+por\b|\s+de\b|\s*:)?$|^total\s+[a-záéíóúñ0-9\s-]{1,40}$|^suma(\s+total|\s+general)?$/i;
+  /^(gran\s+)?(sub\s*-?\s*)?total(es)?(\s+general|\s+global|\s+final|\s+acumulado|\s+neto|\s+por\b|\s+de\b|\s*:)?$|^total(es)?\s+[a-záéíóúñ0-9\s-]{1,40}$|^suma(\s+total|\s+general)?$/i;
+const SUMMARY_LABEL_RE =
+  /^(gran\s+)?(sub\s*-?\s*)?total(es)?(\s+general|\s+global|\s+final|\s+acumulado|\s+neto|\s+por\b|\s+de\b|\s*:)?$|^total(es)?\s+[a-záéíóúñ0-9\s-]{1,40}$|^suma(\s+total|\s+general)?$|^promedio(s)?(\s+general)?$|^m[aá]ximo(s)?$|^m[ií]nimo(s)?$|^mediana$|^conteo$|^desviaci[oó]n(\s+est[aá]ndar)?$/i;
 const DATE_STR_RE = /^(\d{4}-\d{2}-\d{2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/;
 const CURRENCY_OR_NUM_STR_RE = /^[\$\€\£]?\s*-?\d[\d.,]*\s*%?$/;
 
@@ -72,6 +75,7 @@ function buildRowRawMatrix(ws, maxRawRows = 50) {
       const cell = ws[XLSX.utils.encode_cell({ r, c })];
       if (!cell || cell.t === "z") rowVals.push("");
       else if (cell.t === "e") rowVals.push(cell.w || "#ERROR!");
+      else if (cell.t === "n" && cell.w && cell.z && cell.z !== "General") rowVals.push(cell.w);
       else rowVals.push(cell.v ?? "");
     }
     out.push({ excelRow: r + 1, cells: rowVals });
@@ -84,7 +88,7 @@ function buildRowRawMatrix(ws, maxRawRows = 50) {
  * - Detecta fila de encabezado real (saltando títulos/espacios arriba) o respeta headerRowOverride (1-indexed).
  * - Resuelve celdas combinadas en encabezados (multi-nivel) y cuerpo vertical (solo dentro del rango combinado).
  * - Recorta columnas vacías/separadoras y filas vacías/notas al pie.
- * - Detecta y separa filas de Totales/Subtotales (por fórmula SUM/SUBTOTAL o etiqueta Total) para evitar doble conteo.
+ * - Detecta y separa filas de resumen (Totales/Subtotales/Promedio/Máximo/Mínimo) para evitar doble conteo.
  * - Ejecuta cuadre automático sumando la tabla limpia contra el Total original detectado.
  */
 export function normalizeWorksheet(ws, options = {}) {
@@ -94,6 +98,7 @@ export function normalizeWorksheet(ws, options = {}) {
     return {
       columns: [],
       rows: [],
+      displayRows: [],
       rawRows: [],
       rawRowsIndexed: [],
       colMeta: {},
@@ -150,15 +155,18 @@ export function normalizeWorksheet(ws, options = {}) {
       }
       if (isError) totalExcelErrors += 1;
 
+      const fStr = String(cell.f || "");
       grid[ri][ci] = {
         v: isStub ? "" : isError ? (cell.w || String(cell.v || "#ERROR!")) : cell.v,
+        w: isStub ? "" : cell.w ?? null,
         t: cell.t,
         z: cell.z || null,
         hasFormula,
         isStub,
         isError,
         isEmptyVal,
-        isSumFormula: Boolean(hasFormula && SUM_FORMULA_RE.test(String(cell.f || ""))),
+        isSumFormula: Boolean(hasFormula && SUM_FORMULA_RE.test(fStr)),
+        isSummaryFormula: Boolean(hasFormula && SUMMARY_FORMULA_RE.test(fStr)),
         fromMerge: false,
       };
     }
@@ -333,7 +341,7 @@ export function normalizeWorksheet(ws, options = {}) {
     if (parts.length > 0) titleBanners.push(parts.join(" — "));
   }
 
-  // 5. Resolver merges en banda de encabezados y en cuerpo de datos (NUNCA banners arriba)
+  // 5. Resolver merges en banda de encabezados y merges verticales en cuerpo (NUNCA banners ni horizontales en cuerpo)
   let mergesResolved = 0;
   for (const m of merges) {
     const r1 = m.s.r - range.s.r;
@@ -344,9 +352,10 @@ export function normalizeWorksheet(ws, options = {}) {
     const src = grid[r1]?.[c1];
     if (!src || src.isEmptyVal) continue;
 
-    // Solo propagar si cae dentro de encabezados o es merge vertical/bloque en cuerpo
     const inHeader = r1 <= headerEndIdx;
     const inBody = r1 > headerEndIdx;
+    // En el cuerpo, un merge horizontal de 1 sola fila (ej. A206:E206 = "TOTALES") es etiqueta resumen, NO dato para columnas vecinas
+    if (inBody && r1 === r2) continue;
     if (!inHeader && !inBody) continue;
 
     let changed = false;
@@ -358,6 +367,7 @@ export function normalizeWorksheet(ws, options = {}) {
             ...src,
             hasFormula: false,
             isSumFormula: false,
+            isSummaryFormula: false,
             fromMerge: true,
           };
           changed = true;
@@ -407,7 +417,7 @@ export function normalizeWorksheet(ws, options = {}) {
     return count === 1 ? name : `${name}_${count}`;
   });
 
-  // 7. Recorrer cuerpo: detectar filas vacías, notas al pie y Totales/Subtotales
+  // 7. Recorrer cuerpo: detectar filas vacías, notas al pie y filas resumen (Totales/Promedio/Máximo/Mínimo)
   const bodyIndices = [];
   for (let ri = headerEndIdx + 1; ri < numRows; ri++) {
     bodyIndices.push(ri);
@@ -427,7 +437,7 @@ export function normalizeWorksheet(ws, options = {}) {
       if (cell && !cell.isEmptyVal) {
         nonEmpty += 1;
         if (!firstText) firstText = String(cell.v).trim();
-        if (isNumericLike(cell.v) || cell.isSumFormula) hasNum = true;
+        if (isNumericLike(cell.v) || cell.isSummaryFormula) hasNum = true;
       }
     }
     if (nonEmpty === 0) {
@@ -435,7 +445,6 @@ export function normalizeWorksheet(ws, options = {}) {
       endBodyPtr -= 1;
       continue;
     }
-    // Nota al pie: 1 sola celda de texto sin números (ej. "*Cifras en miles", "Fuente: ERP")
     const looksLikeFootnote =
       nonEmpty === 1 &&
       !hasNum &&
@@ -453,6 +462,7 @@ export function normalizeWorksheet(ws, options = {}) {
   const effectiveBodyIndices = bodyIndices.slice(0, endBodyPtr + 1);
 
   const rows = [];
+  const displayRows = [];
   const detectedTotals = [];
   let blankRowsSkipped = 0;
 
@@ -467,6 +477,7 @@ export function normalizeWorksheet(ws, options = {}) {
       excelDateFmt: null,
       excelCurrencyCells: 0,
       excelPercentCells: 0,
+      excelNumFmt: null,
       excelErrors: 0,
       uncachedFormulas: 0,
       formulas: 0,
@@ -476,6 +487,7 @@ export function normalizeWorksheet(ws, options = {}) {
   for (const ri of effectiveBodyIndices) {
     let nonEmpty = 0;
     let sumFormulaCount = 0;
+    let summaryFormulaCount = 0;
     let firstTextLabel = "";
     let firstTextColIdx = -1;
     let numericCount = 0;
@@ -486,6 +498,7 @@ export function normalizeWorksheet(ws, options = {}) {
       if (!cell || cell.isEmptyVal) continue;
       nonEmpty += 1;
       if (cell.isSumFormula) sumFormulaCount += 1;
+      if (cell.isSummaryFormula) summaryFormulaCount += 1;
       if (firstTextColIdx === -1 && !isNumericLike(cell.v) && !cell.isError) {
         firstTextLabel = String(cell.v).trim();
         firstTextColIdx = k;
@@ -498,13 +511,15 @@ export function normalizeWorksheet(ws, options = {}) {
       continue;
     }
 
-    const labelMatchesTotal =
+    const labelMatchesSummary =
+      firstTextColIdx >= 0 && firstTextColIdx <= 2 && SUMMARY_LABEL_RE.test(firstTextLabel);
+    const labelMatchesSumTotal =
       firstTextColIdx >= 0 && firstTextColIdx <= 2 && TOTAL_LABEL_RE.test(firstTextLabel);
-    const isTotalRow =
-      (sumFormulaCount > 0 && (labelMatchesTotal || nonEmpty <= Math.max(activeColIndices.length - 1, 2))) ||
-      (labelMatchesTotal && numericCount >= 1);
+    const isSummaryRow =
+      (summaryFormulaCount > 0 && (labelMatchesSummary || nonEmpty <= Math.max(activeColIndices.length - 1, 2))) ||
+      (labelMatchesSummary && numericCount >= 1);
 
-    if (isTotalRow) {
+    if (isSummaryRow) {
       const numericValues = {};
       for (let k = 0; k < activeColIndices.length; k++) {
         const ci = activeColIndices[k];
@@ -515,19 +530,24 @@ export function normalizeWorksheet(ws, options = {}) {
           numericValues[columns[k]] = parsed;
         }
       }
+      const isSumTotalRow =
+        sumFormulaCount > 0 || (summaryFormulaCount === 0 && labelMatchesSumTotal);
       detectedTotals.push({
         excelRow: range.s.r + ri + 1,
-        label: firstTextLabel || "Total (fórmula SUM)",
-        byFormula: sumFormulaCount > 0,
+        label: firstTextLabel || "Total (fórmula)",
+        byFormula: summaryFormulaCount > 0,
+        isSumTotalRow,
         isGrandTotal:
-          /gran\s+total|total\s+general|total\s+global|suma\s+total/i.test(firstTextLabel) ||
-          ri === effectiveBodyIndices[effectiveBodyIndices.length - 1],
+          isSumTotalRow &&
+          (/gran\s+total|total(es)?(\s+general|\s+global)?$|suma\s+total/i.test(firstTextLabel) ||
+            ri === effectiveBodyIndices[effectiveBodyIndices.length - 1]),
         numericValues,
       });
       if (excludeTotals) continue;
     }
 
     const rowObj = {};
+    const displayObj = {};
     for (let k = 0; k < activeColIndices.length; k++) {
       const ci = activeColIndices[k];
       const colName = columns[k];
@@ -536,6 +556,7 @@ export function normalizeWorksheet(ws, options = {}) {
 
       if (!cell || cell.isEmptyVal) {
         rowObj[colName] = "";
+        displayObj[colName] = "";
         if (cell?.hasFormula && !cell.isError) {
           m.formulas += 1;
           m.uncachedFormulas += 1;
@@ -544,6 +565,8 @@ export function normalizeWorksheet(ws, options = {}) {
       }
 
       rowObj[colName] = cell.v;
+      displayObj[colName] =
+        cell.t === "n" && cell.w && cell.z && cell.z !== "General" ? cell.w : cell.v;
 
       if (cell.hasFormula) {
         m.formulas += 1;
@@ -552,6 +575,9 @@ export function normalizeWorksheet(ws, options = {}) {
         m.excelErrors += 1;
       } else if (cell.t === "n") {
         m.numCells += 1;
+        if (cell.z && cell.z !== "General" && !m.excelNumFmt) {
+          m.excelNumFmt = cell.z;
+        }
         if (cell.z && isExcelDateFormat(cell.z)) {
           m.excelDateCells += 1;
           if (!m.excelDateFmt) {
@@ -576,15 +602,19 @@ export function normalizeWorksheet(ws, options = {}) {
       }
     }
     rows.push(rowObj);
+    displayRows.push(displayObj);
   }
 
-  // 8. Cuadre automático contra el Total original (solo cuando se excluyeron totales)
+  // 8. Cuadre automático contra el Total de suma original (nunca contra Promedio/Máximo/Mínimo)
   let reconciliation = null;
   if (excludeTotals && detectedTotals.length > 0 && rows.length > 0) {
-    // Preferir Gran Total o el último total detectado
+    const sumTotals = detectedTotals.filter(
+      (t) => t.isSumTotalRow && Object.keys(t.numericValues).length > 0
+    );
     const targetTotal =
-      [...detectedTotals].reverse().find((t) => t.isGrandTotal && Object.keys(t.numericValues).length > 0) ||
-      [...detectedTotals].reverse().find((t) => Object.keys(t.numericValues).length > 0);
+      [...sumTotals].reverse().find((t) => t.isGrandTotal) ||
+      sumTotals[sumTotals.length - 1] ||
+      null;
 
     if (targetTotal) {
       const checkedCols = [];
@@ -637,6 +667,7 @@ export function normalizeWorksheet(ws, options = {}) {
   return {
     columns,
     rows,
+    displayRows,
     rawRows,
     rawRowsIndexed,
     colMeta,

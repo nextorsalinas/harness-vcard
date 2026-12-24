@@ -273,6 +273,7 @@ export function profileSheet(rows, columns, colMetaMap = {}) {
       type,
       storage,
       format,
+      excelNumFmt: meta.excelNumFmt || null,
       syntheticExample,
       nullPct,
       uniqueCount: seen.size,
@@ -347,6 +348,7 @@ export function extractFileSchema(fileName, buffer, sampleLimit = 2000, sheetOve
       sampleLimit,
       sampleRows: norm.rows.slice(0, 4),
       previewRows: norm.rows.slice(0, 50),
+      previewDisplayRows: (norm.displayRows || norm.rows).slice(0, 50),
       rawRows: norm.rawRows,
       rawRowsIndexed: norm.rawRowsIndexed,
     };
@@ -384,6 +386,7 @@ export function buildAiSchemasPayload(effectiveFiles, { zeroDataMode = true } = 
           type: cp.type,
           storage: cp.storage,
           ...(cp.format ? { format: cp.format } : {}),
+          ...(cp.excelNumFmt ? { excelNumFmt: cp.excelNumFmt } : {}),
           example: cp.syntheticExample,
           ...(cp.nullPct > 0 ? { nullPct: cp.nullPct } : {}),
           uniqueApprox: cp.uniqueCount,
@@ -421,12 +424,12 @@ export function estimatePayloadTokens(obj) {
   return Math.ceil(str.length / 3.8);
 }
 
-export function extractFullSheetRows(buffer, sheetIdx = 0) {
-  const wb = XLSX.read(buffer, { type: "array", cellFormula: false });
+export function extractFullSheetRows(buffer, sheetIdx = 0, { formatted = false } = {}) {
+  const wb = XLSX.read(buffer, { type: "array", cellFormula: false, cellNF: true });
   const sheetName = wb.SheetNames[sheetIdx] || wb.SheetNames[0];
   if (!sheetName) return { sheetName: "Hoja1", columns: [], rows: [] };
   const ws = wb.Sheets[sheetName];
-  const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+  const rows = XLSX.utils.sheet_to_json(ws, { defval: "", raw: !formatted });
   const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
   return { sheetName, columns, rows };
 }

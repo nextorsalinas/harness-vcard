@@ -4,21 +4,30 @@ import { computeSha256Hex } from "./excelAudit";
 let packagesReady = false;
 
 const PYTHON_HELPERS = `
-import io, json, re
+import io, json, re, datetime
 import pandas as pd
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment
 
 _SUM_FORMULA_RE = re.compile(r"\\b(SUM|SUBTOTAL|SUMA|SUBTOTALES)\\s*\\(", re.IGNORECASE)
+_SUMMARY_FORMULA_RE = re.compile(r"\\b(SUM|SUBTOTAL|SUMA|SUBTOTALES|AVERAGE|PROMEDIO|MAX|MIN|MEDIAN|MEDIANA|COUNT|COUNTA|CONTAR|CONTARA)\\s*\\(", re.IGNORECASE)
 _TOTAL_LABEL_RE = re.compile(
-    r"^(gran\\s+)?(sub\\s*-?\\s*)?total(\\s+general|\\s+global|\\s+final|\\s+acumulado|\\s+neto|\\s+por\\b|\\s+de\\b|\\s*:)?$|^total\\s+[a-záéíóúñ0-9\\s-]{1,40}$|^suma(\\s+total|\\s+general)?$",
+    r"^(gran\\s+)?(sub\\s*-?\\s*)?total(es)?(\\s+general|\\s+global|\\s+final|\\s+acumulado|\\s+neto|\\s+por\\b|\\s+de\\b|\\s*:)?$|^total(es)?\\s+[a-záéíóúñ0-9\\s-]{1,40}$|^suma(\\s+total|\\s+general)?$",
     re.IGNORECASE,
 )
+_SUMMARY_LABEL_RE = re.compile(
+    r"^(gran\\s+)?(sub\\s*-?\\s*)?total(es)?(\\s+general|\\s+global|\\s+final|\\s+acumulado|\\s+neto|\\s+por\\b|\\s+de\\b|\\s*:)?$|^total(es)?\\s+[a-záéíóúñ0-9\\s-]{1,40}$|^suma(\\s+total|\\s+general)?$|^promedio(s)?(\\s+general)?$|^m[aá]ximo(s)?$|^m[ií]nimo(s)?$|^mediana$|^conteo$|^desviaci[oó]n(\\s+est[aá]ndar)?$",
+    re.IGNORECASE,
+)
+_CURRENCY_COL_RE = re.compile(r"(precio|subtotal|iva|total|importe|monto|costo|sueldo|salario|ingreso|utilidad|ganancia|margen|facturaci[oó]n|pago|abono|cargo|saldo)", re.IGNORECASE)
+_NON_CURRENCY_COL_RE = re.compile(r"(cantidad|unidades|piezas|conteo|num_|numero|folio|id\\b|clave|codigo|c[oó]digo|ventas$|^ventas\\b|porcentaje|%|tasa)", re.IGNORECASE)
+_PERCENT_COL_RE = re.compile(r"(porcentaje|tasa|%|variaci[oó]n\\s*%|margen\\s*%)", re.IGNORECASE)
 _NUM_STR_RE = re.compile(r"^[\\$\\€\\£]?\\s*-?\\d[\\d.,]*\\s*%?$")
 _DATE_STR_RE = re.compile(r"^(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/\\-]\\d{1,2}[/\\-]\\d{2,4})")
 _FOOTNOTE_RE = re.compile(r"^(\\*|nota|fuente|observaci[oó]n|elabor[oó]|cifras)", re.IGNORECASE)
 
 _audit_inputs = []
+_input_col_formats = {}
 _audit_custom = {
     "join_type": None,
     "unmatched_rows": 0,
@@ -92,12 +101,24 @@ def _record_audit_input(nombre_archivo, sheet_label, df):
         "columns": [str(c) for c in list(df.columns)],
         "numericSums": _compute_df_numeric_sums(df),
     }
-    # Evitar duplicados exactos si el script lee la misma hoja dos veces
     for i, prev in enumerate(_audit_inputs):
         if prev["file"] == rec["file"] and prev["sheet"] == rec["sheet"]:
             _audit_inputs[i] = rec
             return
     _audit_inputs.append(rec)
+
+def _register_col_format(col_name, num_fmt):
+    if not col_name or not num_fmt:
+        return
+    fmt = str(num_fmt).strip()
+    if not fmt or fmt.lower() in ("general", "@"):
+        return
+    key = str(col_name).strip().lower()
+    _input_col_formats[key] = fmt
+    if " > " in key:
+        leaf = key.split(" > ")[-1].strip()
+        if leaf and leaf not in _input_col_formats:
+            _input_col_formats[leaf] = fmt
 
 def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_totals=None):
     raw = archivos_bytes[nombre_archivo]
@@ -128,7 +149,7 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
                         first_idx = idx_c
                     if _is_num_like(v):
                         num_cnt += 1
-                is_tot = (0 <= first_idx <= 2 and bool(_TOTAL_LABEL_RE.match(first_txt)) and num_cnt >= 1)
+                is_tot = (0 <= first_idx <= 2 and bool(_SUMMARY_LABEL_RE.match(first_txt)) and num_cnt >= 1)
                 keep_mask.append(not is_tot)
             df = df[keep_mask].reset_index(drop=True)
         _record_audit_input(nombre_archivo, "CSV", df)
@@ -168,35 +189,44 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
         return empty_df
 
     grid = []
-    sum_flags = []
+    fmt_grid = []
+    summary_flags = []
     for r in range(1, max_r + 1):
         row_vals = []
+        row_fmts = []
         row_sums = []
         for c in range(1, max_c + 1):
-            v = ws_val.cell(row=r, column=c).value
+            cell_v = ws_val.cell(row=r, column=c)
+            v = cell_v.value
+            nf = cell_v.number_format
             f_val = ws_f.cell(row=r, column=c).value
-            is_sum = isinstance(f_val, str) and f_val.startswith("=") and bool(_SUM_FORMULA_RE.search(f_val))
+            is_sum = isinstance(f_val, str) and f_val.startswith("=") and bool(_SUMMARY_FORMULA_RE.search(f_val))
             row_vals.append(v)
+            row_fmts.append(nf)
             row_sums.append(is_sum)
         grid.append(row_vals)
-        sum_flags.append(row_sums)
+        fmt_grid.append(row_fmts)
+        summary_flags.append(row_sums)
 
+    h_start_idx = max(0, min(max_r - 1, h_start - 1))
+    h_end_idx = max(h_start_idx, min(max_r - 1, h_end - 1))
+
+    # Resolver merges en encabezados y merges verticales en cuerpo (NO merges horizontales de 1 fila en cuerpo)
     for m_range in list(ws_val.merged_cells.ranges):
         r1, c1, r2, c2 = m_range.min_row - 1, m_range.min_col - 1, m_range.max_row - 1, m_range.max_col - 1
-        if r2 < (h_start - 1):
+        if r2 < h_start_idx:
+            continue
+        if r1 > h_end_idx and r1 == r2:
             continue
         src_val = grid[r1][c1] if (0 <= r1 < max_r and 0 <= c1 < max_c) else None
         if _is_empty_val(src_val):
             continue
-        for rr in range(max(r1, h_start - 1), min(r2 + 1, max_r)):
+        for rr in range(max(r1, h_start_idx), min(r2 + 1, max_r)):
             for cc in range(max(c1, 0), min(c2 + 1, max_c)):
                 if rr == r1 and cc == c1:
                     continue
                 if _is_empty_val(grid[rr][cc]):
                     grid[rr][cc] = src_val
-
-    h_start_idx = max(0, min(max_r - 1, h_start - 1))
-    h_end_idx = max(h_start_idx, min(max_r - 1, h_end - 1))
 
     active_cols = []
     raw_names = []
@@ -221,6 +251,15 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
         seen_names[name] = cnt
         clean_cols.append(name if cnt == 1 else f"{name}_{cnt}")
 
+    # Capturar number_format original de cada columna (moneda, fecha, porcentaje)
+    for k, ci in enumerate(active_cols):
+        for rr in range(h_end_idx + 1, min(h_end_idx + 30, max_r)):
+            if not _is_empty_val(grid[rr][ci]):
+                nf = fmt_grid[rr][ci]
+                if nf and str(nf).strip().lower() not in ("general", "@"):
+                    _register_col_format(clean_cols[k], nf)
+                    break
+
     end_r = max_r - 1
     saw_blank = False
     while end_r > h_end_idx:
@@ -233,7 +272,7 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
                 non_empty += 1
                 if not first_txt:
                     first_txt = str(v).strip()
-                if _is_num_like(v) or sum_flags[end_r][ci]:
+                if _is_num_like(v) or summary_flags[end_r][ci]:
                     has_num = True
         if non_empty == 0:
             saw_blank = True
@@ -256,7 +295,7 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
             if _is_empty_val(v):
                 continue
             non_empty += 1
-            if sum_flags[rr][ci]:
+            if summary_flags[rr][ci]:
                 sum_cnt += 1
             if first_idx == -1 and not _is_num_like(v):
                 first_txt = str(v).strip()
@@ -266,8 +305,8 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
         if non_empty == 0:
             continue
         if excl:
-            label_is_tot = (0 <= first_idx <= 2) and bool(_TOTAL_LABEL_RE.match(first_txt))
-            is_tot = (sum_cnt > 0 and (label_is_tot or non_empty <= max(len(active_cols) - 1, 2))) or (label_is_tot and num_cnt >= 1)
+            label_is_sum = (0 <= first_idx <= 2) and bool(_SUMMARY_LABEL_RE.match(first_txt))
+            is_tot = (sum_cnt > 0 and (label_is_sum or non_empty <= max(len(active_cols) - 1, 2))) or (label_is_sum and num_cnt >= 1)
             if is_tot:
                 continue
         data_rows.append([grid[rr][ci] for ci in active_cols])
@@ -547,8 +586,75 @@ def _append_audit_sheet(wb, report):
     for col_i, width in col_widths.items():
         ws.column_dimensions[openpyxl.utils.get_column_letter(col_i)].width = width
 
+def _resolve_target_format(col_name):
+    key = str(col_name or "").strip().lower()
+    if not key:
+        return None
+    if key in _input_col_formats:
+        return _input_col_formats[key]
+    if " > " in key:
+        leaf = key.split(" > ")[-1].strip()
+        if leaf in _input_col_formats:
+            return _input_col_formats[leaf]
+    if _PERCENT_COL_RE.search(key):
+        return "0.0%"
+    if _CURRENCY_COL_RE.search(key) and not _NON_CURRENCY_COL_RE.search(key):
+        return "$#,##0.00"
+    return None
+
+def _preserve_workbook_formats(wb):
+    if not hasattr(wb, "sheetnames"):
+        return
+    for s_name in wb.sheetnames:
+        if s_name.lower() in ("graficas", "gráficas", "auditoria", "auditoría"):
+            continue
+        ws = wb[s_name]
+        max_r = ws.max_row or 0
+        max_c = ws.max_column or 0
+        if max_r < 2 or max_c < 1:
+            continue
+        # Detectar fila de encabezados dentro de las primeras 6 filas
+        hdr_row = 1
+        best_hits = -1
+        for rr in range(1, min(6, max_r) + 1):
+            hits = 0
+            for cc in range(1, max_c + 1):
+                hv = ws.cell(row=rr, column=cc).value
+                if isinstance(hv, str) and hv.strip():
+                    hits += 1
+                    if _resolve_target_format(hv):
+                        hits += 2
+            if hits > best_hits:
+                best_hits = hits
+                hdr_row = rr
+        col_fmts = {}
+        for cc in range(1, max_c + 1):
+            hv = ws.cell(row=hdr_row, column=cc).value
+            if isinstance(hv, str) and hv.strip():
+                fmt = _resolve_target_format(hv)
+                if fmt:
+                    col_fmts[cc] = fmt
+        for rr in range(hdr_row + 1, max_r + 1):
+            for cc in range(1, max_c + 1):
+                cell = ws.cell(row=rr, column=cc)
+                val = cell.value
+                if val is None or isinstance(val, bool):
+                    continue
+                cur_fmt = str(cell.number_format or "").strip()
+                if cur_fmt and cur_fmt.lower() != "general":
+                    continue
+                if isinstance(val, (datetime.datetime, datetime.date)):
+                    cell.number_format = col_fmts.get(cc) or "dd/mm/yyyy"
+                elif cc in col_fmts and (isinstance(val, (int, float)) or (isinstance(val, str) and val.startswith("="))):
+                    cell.number_format = col_fmts[cc]
+
 def exportar_xlsx(wb_or_bytes, filename="reporte.xlsx"):
     ctx = _audit_context if isinstance(_audit_context, dict) else {}
+    if hasattr(wb_or_bytes, "save"):
+        try:
+            _preserve_workbook_formats(wb_or_bytes)
+        except Exception:
+            pass
     report = _build_audit_report(wb_or_bytes, filename)
     if hasattr(wb_or_bytes, "save"):
         if ctx.get("includeAuditSheet", True):
