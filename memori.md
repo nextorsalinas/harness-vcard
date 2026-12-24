@@ -19,9 +19,10 @@ Documento de continuidad para retomar el desarrollo exactamente donde quedó la 
 
 **Pendientes, por prioridad**
 1. **Build Report (`/reportes-excel`) — hoja de ruta hacia producto comercial seguro y auditable (ver 4i):**
-   - Fase 1 completada (Modo Cero Datos + Inspector de Privacidad + perfilador enriquecido + fix exportación completa CSV/JSON/PDF). Falta probar en vivo con DeepSeek real y desplegar.
-   - Siguiente: **Fase 2** (Normalizador estructural local para Excels "sucios": títulos, merges, fórmulas, subtotales y cuadre contra total original).
-   - Luego: **Fase 3** (Auditoría automática con conciliación + hoja `Auditoria` + fórmulas nativas + recetas reutilizables sin IA) y **Fase 4** (salida como SaaS independiente / BYOK / Zero Data Retention).
+   - **Fase 1** completada (Modo Cero Datos + Inspector de Privacidad + perfilador enriquecido + fix exportación completa CSV/JSON/PDF).
+   - **Fase 2** completada (Normalizador estructural local Capa 0 en JS + `leer_tabla_limpia` en Pyodide + vista *Tabla limpia / Hoja original* + cuadre automático contra totales originales).
+   - Siguiente: **Fase 3** (Certeza auditable: conciliación automática entrada vs. salida y `unmatched`, hoja `Auditoria` con hash SHA-256 y script Python, fórmulas nativas `=SUM`/`=SUMIFS`, más recetas reutilizables sin IA) y **Fase 4** (salida como producto independiente / BYOK / Zero Data Retention).
+   - Pendiente: probar Fases 1–2 en vivo con DeepSeek real y desplegar a Vercel.
 2. Seguridad: rotar la clave de DeepSeek pegada en el chat y la de `deepssek.txt`; quitar `NODE_TLS_REJECT_UNAUTHORIZED=0` del equipo; despublicar el flujo n8n "Incidencias OTC" (webhook público, ya reemplazado por `/primas`).
 3. Verificar en vivo: guion con IA de Video Studio (usa `DEEPSEEK_API_KEY` de Vercel), PDF/PowerPoint del agente RuBi Cheques, gráficos matplotlib del Notebook, cifras de Superset vs Dashboard 3.
 4. Decisión abierta: HyperFrames como servidor de renderizado para videos largos (ver 4b; falta definir hosting sin costo). Oracle: el usuario evalúa activar su plan; la VM `163.192.152.225` estaba caída y `api/sandbox.js` (NesCode) depende de ella.
@@ -173,7 +174,10 @@ Pendiente:
      - **Inspector de Privacidad ("Ver envío IA"):** modal en `ExcelReportBuilder.jsx` que muestra el JSON exacto que se enviará a `/api/excel-report-ai`, tokens estimados y ahorro vs. modo con muestra, más botón copiar y cambio rápido a Modo Cero Datos.
      - Prompts en `api/excel-report-ai.js` actualizados para aprovechar `format`/`storage`, nunca filtrar por valores sintéticos y usar coincidencias normalizadas al filtrar texto.
      - **Fix de exportación completa:** `downloadResult` ahora usa `extractFullSheetRows(resultFile.bytes, resultSheetIdx)` para exportar todas las filas (no las 50 de vista previa) en `.csv` (con BOM UTF-8), `.json` y `.pdf` (multipágina horizontal con sanitización WinAnsi, hasta 500 filas con nota informativa).
-  2. **Fase 2 (pendiente):** Normalizador estructural local (Capa 0) para Excels "sucios" (títulos arriba, encabezados multi-nivel, celdas combinadas, subtotales/totales separados para evitar doble conteo y cuadre automático contra total original) + vista *Original / Tabla limpia*.
+  2. **Fase 2 (completada, build OK y pruebas con Excel sucio OK):**
+     - Nuevo utilitario `src/utils/excelNormalizer.js` (`normalizeWorksheet`): detecta automáticamente la fila de encabezado real (saltando banners/títulos y filas vacías), aplana encabezados multi-nivel (`Grupo > Subcol`), descombina celdas verticales solo dentro de cada rango combinado, recorta columnas separadoras vacías y notas al pie, separa filas de Totales/Subtotales (por fórmula `SUM`/`SUBTOTAL` o etiqueta `Total`) y calcula **cuadre automático** de la tabla limpia contra el Total original.
+     - Paridad en Python (`src/utils/excelReportEngine.js`): helper inyectado `leer_tabla_limpia(nombre_archivo, sheet_name=None)` que lee con `openpyxl` (`data_only=True` + `data_only=False`) usando exactamente `_sheet_configs` aprobados desde la UI (`buildSheetConfigsMap`). `api/excel-report-ai.js` instruye a la IA a usar siempre `leer_tabla_limpia(...)`.
+     - UI en `ExcelReportBuilder.jsx`: selector *Tabla limpia / Hoja original*, barra de normalización con ajuste manual de fila de encabezado (y clic directo en cualquier fila en vista Original), checkbox *Excluir totales* y sello verde/ámbar de cuadre contra el total original.
   3. **Fase 3 (pendiente):** Certeza auditable (conciliación automática entrada vs. salida y `unmatched`, hoja `Auditoria` con hash SHA-256 y script Python, fórmulas nativas `=SUM`/`=SUMIFS`) + recetas reutilizables sin IA.
   4. **Fase 4 (pendiente):** Empaquetado como producto independiente (dominio/landing, proveedor Zero Data Retention o BYOK, planes).
 

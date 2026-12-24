@@ -37,6 +37,7 @@ import { runExcelReportPython } from "../utils/excelReportEngine";
 import {
   extractFileSchema,
   buildAiSchemasPayload,
+  buildSheetConfigsMap,
   estimatePayloadTokens,
   extractFullSheetRows,
 } from "../utils/excelProfiler";
@@ -204,6 +205,7 @@ export default function ExcelReportBuilder() {
   const [resultTab, setResultTab] = useState("table"); // table | charts
   const [resultSheetIdx, setResultSheetIdx] = useState(0);
   const [exportFormat, setExportFormat] = useState("xlsx");
+  const [previewMode, setPreviewMode] = useState("clean"); // clean | raw
   const [zeroDataMode, setZeroDataMode] = useState(true);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [copiedPayload, setCopiedPayload] = useState(false);
@@ -245,6 +247,7 @@ export default function ExcelReportBuilder() {
         anonSchema,
         maskedCols,
         sampleLimit: 2000,
+        sheetOverrides: {},
       });
     }
     if (added.length > 0) {
@@ -286,7 +289,7 @@ export default function ExcelReportBuilder() {
         return {
           ...f,
           anonBytes: anon.bytes,
-          anonSchema: extractFileSchema(f.name, anon.bytes, f.sampleLimit || 2000),
+          anonSchema: extractFileSchema(f.name, anon.bytes, f.sampleLimit || 2000, f.sheetOverrides || {}),
           maskedCols: anon.maskedCols,
         };
       })
@@ -302,7 +305,7 @@ export default function ExcelReportBuilder() {
         return { ...f, bytes: f.anonBytes, schema: f.anonSchema, isAnonymized: true };
       }
       const anon = anonymizeFileBuffer(f.name, f.rawBytes);
-      const anonSchema = extractFileSchema(f.name, anon.bytes, f.sampleLimit || 2000);
+      const anonSchema = extractFileSchema(f.name, anon.bytes, f.sampleLimit || 2000, f.sheetOverrides || {});
       return { ...f, bytes: anon.bytes, schema: anonSchema, maskedCols: anon.maskedCols, isAnonymized: true };
     });
 
@@ -322,14 +325,40 @@ export default function ExcelReportBuilder() {
     setFiles((prev) =>
       prev.map((f) => {
         if (f.name !== fileName) return f;
+        const overrides = f.sheetOverrides || {};
         return {
           ...f,
           sampleLimit: 10000,
-          rawSchema: extractFileSchema(f.name, f.rawBytes, 10000),
-          anonSchema: f.anonBytes ? extractFileSchema(f.name, f.anonBytes, 10000) : null,
+          rawSchema: extractFileSchema(f.name, f.rawBytes, 10000, overrides),
+          anonSchema: f.anonBytes ? extractFileSchema(f.name, f.anonBytes, 10000, overrides) : null,
         };
       })
     );
+  };
+
+  const updateSheetOverride = (fileName, sheetName, patch) => {
+    setFiles((prev) =>
+      prev.map((f) => {
+        if (f.name !== fileName) return f;
+        const nextOverrides = {
+          ...(f.sheetOverrides || {}),
+          [sheetName]: {
+            ...(f.sheetOverrides?.[sheetName] || {}),
+            ...patch,
+          },
+        };
+        const limit = f.sampleLimit || 2000;
+        return {
+          ...f,
+          sheetOverrides: nextOverrides,
+          rawSchema: extractFileSchema(f.name, f.rawBytes, limit, nextOverrides),
+          anonSchema: f.anonBytes
+            ? extractFileSchema(f.name, f.anonBytes, limit, nextOverrides)
+            : null,
+        };
+      })
+    );
+    setPlan(null);
   };
 
   const requestPlan = async () => {
@@ -409,11 +438,13 @@ export default function ExcelReportBuilder() {
 
       const filesMap = {};
       for (const f of currentFiles) filesMap[f.name] = f.bytes;
+      const sheetConfigs = buildSheetConfigsMap(currentFiles);
 
       for (let attempt = 0; attempt < 2; attempt++) {
         const exec = await runExcelReportPython({
           code: currentCode,
           filesMap,
+          sheetConfigs,
           onStatus: (_st, msg) => setStatusMsg(msg),
         });
         setLogs(exec.logs || []);
@@ -478,9 +509,11 @@ export default function ExcelReportBuilder() {
       setCode(fixData.code);
       const filesMap = {};
       for (const f of currentFiles) filesMap[f.name] = f.bytes;
+      const sheetConfigs = buildSheetConfigsMap(currentFiles);
       const exec = await runExcelReportPython({
         code: fixData.code,
         filesMap,
+        sheetConfigs,
         onStatus: (_st, msg) => setStatusMsg(msg),
       });
       setLogs(exec.logs || []);
@@ -517,6 +550,7 @@ export default function ExcelReportBuilder() {
       maskedCols: [],
       isPreAnonymized: preAnon,
       sampleLimit: 2000,
+      sheetOverrides: {},
     };
     setFiles((prev) => {
       const map = new Map(prev.map((p) => [p.name, p]));
@@ -1267,9 +1301,31 @@ export default function ExcelReportBuilder() {
           ) : activeFile && activeSheet && (
             <div className="flex-1 min-h-0 bg-[#141416] border border-[#232326] rounded-xl p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  Vista previa · {activeFile.name}
-                </h2>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Vista previa · {activeFile.name}
+                  </h2>
+                  <div className="flex bg-[#121214] border border-[#27272A] rounded-lg p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode("clean")}
+                      className={`px-2 py-0.5 rounded-md transition-colors ${
+                        previewMode === "clean" ? "bg-[#27272A] text-white font-medium" : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Tabla limpia
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode("raw")}
+                      className={`px-2 py-0.5 rounded-md transition-colors ${
+                        previewMode === "raw" ? "bg-[#27272A] text-white font-medium" : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Hoja original
+                    </button>
+                  </div>
+                </div>
                 <div className="flex items-center gap-3 flex-wrap text-[11px] text-zinc-400">
                   {activeFile.isAnonymized && (
                     <span className="text-emerald-400 font-medium">
@@ -1331,6 +1387,111 @@ export default function ExcelReportBuilder() {
                 </div>
               </div>
 
+              {/* Barra de normalización estructural (Capa 0) */}
+              {activeSheet.normMeta && (() => {
+                const nm = activeSheet.normMeta;
+                const rec = nm.reconciliation;
+                const recTooltip = rec?.columns?.length
+                  ? rec.columns
+                      .map((c) => `${c.col}: suma limpia ${c.actual.toLocaleString()} vs original ${c.expected.toLocaleString()}${c.ok ? " (OK)" : ` (dif ${c.diff})`}`)
+                      .join("\n")
+                  : "";
+                return (
+                  <div className="flex items-center justify-between gap-2 flex-wrap bg-[#121214] border border-[#232326] rounded-lg px-3 py-1.5 text-[11px] text-zinc-400 shrink-0">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <label className="inline-flex items-center gap-1.5">
+                        <span>Encabezado: fila</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={nm.headerRowOverride ?? nm.headerRow ?? 1}
+                          onChange={(e) => {
+                            const v = parseInt(e.target.value, 10);
+                            if (Number.isInteger(v) && v >= 1 && v <= 50) {
+                              updateSheetOverride(activeFile.name, activeSheet.sheetName, {
+                                headerRowOverride: v,
+                              });
+                            }
+                          }}
+                          className="w-12 bg-[#141416] border border-[#27272A] rounded px-1.5 py-0.5 text-center text-zinc-200"
+                        />
+                        {nm.headerRowOverride !== null && nm.headerRowOverride !== undefined && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSheetOverride(activeFile.name, activeSheet.sheetName, {
+                                headerRowOverride: null,
+                              })
+                            }
+                            className="text-emerald-400 hover:underline"
+                            title="Volver a detección automática de encabezado"
+                          >
+                            Auto
+                          </button>
+                        )}
+                      </label>
+                      {nm.multiLevelHeader && (
+                        <span className="px-2 py-0.5 rounded bg-[#1c1c20] border border-[#27272A] text-zinc-300">
+                          Encabezado multi-nivel (filas {nm.headerRow}–{nm.headerRowEnd})
+                        </span>
+                      )}
+                      {nm.mergesResolved > 0 && (
+                        <span className="px-2 py-0.5 rounded bg-[#1c1c20] border border-[#27272A] text-zinc-300">
+                          {nm.mergesResolved} combinadas resueltas
+                        </span>
+                      )}
+                      {nm.footnotes?.length > 0 && (
+                        <span
+                          className="px-2 py-0.5 rounded bg-[#1c1c20] border border-[#27272A] text-zinc-300"
+                          title={nm.footnotes.join(" | ")}
+                        >
+                          {nm.footnotes.length} nota(s) al pie separadas
+                        </span>
+                      )}
+                      {nm.detectedTotals?.length > 0 && (
+                        <label
+                          className="inline-flex items-center gap-1.5 cursor-pointer select-none text-zinc-300"
+                          title="Evita doble conteo separando filas de Total/Subtotal detectadas"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={nm.excludeTotals !== false}
+                            onChange={(e) =>
+                              updateSheetOverride(activeFile.name, activeSheet.sheetName, {
+                                excludeTotals: e.target.checked,
+                              })
+                            }
+                            className="rounded border-[#27272A] bg-[#141416] accent-emerald-500"
+                          />
+                          Excluir totales ({nm.detectedTotals.length})
+                        </label>
+                      )}
+                    </div>
+
+                    {rec?.checked && (
+                      <span
+                        title={recTooltip}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium border ${
+                          rec.matched
+                            ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                            : "bg-amber-500/10 border-amber-500/30 text-amber-300"
+                        }`}
+                      >
+                        {rec.matched ? (
+                          <CheckCircle2 className="w-3 h-3" />
+                        ) : (
+                          <AlertTriangle className="w-3 h-3" />
+                        )}
+                        {rec.matched
+                          ? `Cuadra vs "${rec.label}" (fila ${rec.totalRowExcel})`
+                          : `Revisar cuadre vs "${rec.label}" (fila ${rec.totalRowExcel})`}
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
+
               {activeSheet.isSampled && (
                 <div
                   className={`flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-xs border shrink-0 ${
@@ -1357,7 +1518,55 @@ export default function ExcelReportBuilder() {
                 </div>
               )}
 
-              {activeSheet.columns.length === 0 ? (
+              {previewMode === "raw" ? (
+                <div className="flex-1 min-h-0 flex flex-col gap-1.5">
+                  <p className="text-[11px] text-zinc-400 shrink-0">
+                    Vista original sin normalizar (primeras 50 filas). Haz clic en cualquier fila para fijarla como encabezado.
+                  </p>
+                  <div className="flex-1 min-h-0 overflow-x-auto border border-[#232326] rounded-lg">
+                    <div className="h-full overflow-y-auto no-scrollbar min-w-max">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <tbody className="divide-y divide-[#232326]">
+                          {(activeSheet.rawRowsIndexed || []).map((rowItem) => {
+                            const hStart = activeSheet.normMeta?.headerRow || 1;
+                            const hEnd = activeSheet.normMeta?.headerRowEnd || hStart;
+                            const isHeaderRow = rowItem.excelRow >= hStart && rowItem.excelRow <= hEnd;
+                            return (
+                              <tr
+                                key={rowItem.excelRow}
+                                onClick={() => {
+                                  updateSheetOverride(activeFile.name, activeSheet.sheetName, {
+                                    headerRowOverride: rowItem.excelRow,
+                                  });
+                                  setPreviewMode("clean");
+                                }}
+                                title="Clic para usar esta fila como encabezado"
+                                className={`cursor-pointer transition-colors ${
+                                  isHeaderRow
+                                    ? "bg-emerald-500/15 text-emerald-300 font-medium"
+                                    : "hover:bg-[#1c1c20]/70 text-zinc-400"
+                                }`}
+                              >
+                                <td className="px-2 py-1.5 border-r border-[#232326] text-[10px] font-mono text-zinc-500 sticky left-0 bg-[#141416] select-none w-10 text-right">
+                                  {rowItem.excelRow}
+                                </td>
+                                {rowItem.cells.map((cellVal, cIdx) => (
+                                  <td
+                                    key={cIdx}
+                                    className="px-2.5 py-1.5 whitespace-nowrap max-w-[180px] truncate"
+                                  >
+                                    {String(cellVal ?? "")}
+                                  </td>
+                                ))}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              ) : activeSheet.columns.length === 0 ? (
                 <p className="text-xs text-zinc-500">Sin registros tabulares detectados en esta hoja.</p>
               ) : (
                 <div className="flex-1 min-h-0 overflow-x-auto border border-[#232326] rounded-lg">

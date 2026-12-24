@@ -28,9 +28,9 @@ Responde SIEMPRE un JSON válido con esta estructura exacta:
 const CODE_SYSTEM = `Eres un ingeniero de datos experto en Python (pandas + openpyxl) dentro de Pyodide (WebAssembly en el navegador).
 
 ENTORNO DISPONIBLE:
-- \`archivos_bytes\`: dict { "nombre_archivo.ext": bytes } con el contenido binario exacto de cada archivo cargado.
-  - Para Excel (.xlsx/.xls): \`pd.read_excel(io.BytesIO(archivos_bytes[nombre]), sheet_name="Hoja")\` (o \`sheet_name=0\`).
-  - Para CSV (.csv): \`pd.read_csv(io.BytesIO(archivos_bytes[nombre]))\`.
+- \`leer_tabla_limpia(nombre_archivo, sheet_name=None)\`: **USA SIEMPRE ESTA FUNCIÓN** para leer cualquier archivo Excel o CSV cargado. Devuelve un \`pd.DataFrame\` ya normalizado con exactamente las mismas columnas limpias del esquema (resuelve automáticamente títulos arriba, encabezados multi-nivel \`Grupo > Subcol\`, celdas combinadas verticales, valores calculados de fórmulas \`data_only=True\`, filas vacías, notas al pie y separa filas de totales/subtotales para evitar doble conteo).
+  - Ejemplo: \`df = leer_tabla_limpia("ventas.xlsx", sheet_name="Hoja1")\` o \`df = leer_tabla_limpia("datos.csv")\`.
+- \`archivos_bytes\`: dict { "nombre_archivo.ext": bytes } disponible solo si necesitas acceso binario directo; para datos tabulares usa siempre \`leer_tabla_limpia(...)\`.
 - \`exportar_xlsx(wb_o_bytes, filename="reporte.xlsx")\`: función ya inyectada que recibe un \`openpyxl.Workbook\` (o \`bytes\`/\`BytesIO\`) y lo deja listo para descargar en la UI.
 - \`exportar_graficas(lista)\`: opcional, recibe una lista de dicts \`[{"title": "...", "type": "bar|line|pie", "data": [{"name": "...", "value": 123}]}]\` para previsualizar las gráficas en pantalla.
 

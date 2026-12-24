@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { normalizeWorksheet } from "./excelNormalizer";
 
 const EXCEL_ERROR_RE = /^#(N\/A|REF!|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!|CALC!|SPILL!)$/i;
 const CURRENCY_TEXT_RE = /^[\$\€\£]\s*-?\d[\d.,]*$|^-?\d[\d.,]*\s*(mxn|usd|eur|pesos?)$/i;
@@ -7,39 +8,6 @@ const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s]\d{2}:\d{2}(?::\d{2})?)?$/;
 const SLASH_DATE_RE = /^(\d{1,2})([\/\-])(\d{1,2})\2(\d{2,4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/;
 const LEADING_ZERO_CODE_RE = /^0\d{2,}$/;
 const BOOL_TEXT_RE = /^(true|false|s[ií]|no|verdadero|falso)$/i;
-
-function isExcelDateFormat(fmt) {
-  if (!fmt || typeof fmt !== "string") return false;
-  if (typeof XLSX.SSF?.is_date === "function") {
-    try {
-      if (XLSX.SSF.is_date(fmt)) return true;
-    } catch {
-      // ignore
-    }
-  }
-  const clean = fmt.replace(/"[^"]*"/g, "").replace(/\[[^\]]*\]/g, "");
-  return /[ymd]/i.test(clean) && !/[#0?%$€]/.test(clean);
-}
-
-function isExcelCurrencyFormat(fmt) {
-  if (!fmt || typeof fmt !== "string") return false;
-  return /[\$\€\£]|MXN|USD/i.test(fmt);
-}
-
-function isExcelPercentFormat(fmt) {
-  if (!fmt || typeof fmt !== "string") return false;
-  return fmt.includes("%");
-}
-
-function normalizeExcelDatePattern(fmt) {
-  if (!fmt || typeof fmt !== "string") return "fecha Excel";
-  const lower = fmt.toLowerCase();
-  if (/yyyy[-/]mm[-/]dd/.test(lower)) return "YYYY-MM-DD";
-  if (/dd[-/]mm[-/]yy/.test(lower)) return "DD/MM/YYYY";
-  if (/mm[-/]dd[-/]yy/.test(lower)) return "MM/DD/YYYY";
-  if (/dd[-/]mmm/.test(lower)) return "DD-MMM-YYYY";
-  return "fecha Excel";
-}
 
 function makeSyntheticExample({ type, format, storage, codeLen }) {
   switch (type) {
@@ -78,101 +46,6 @@ export function countCsvLines(uint8) {
     if (uint8[i] === 10) lines += 1;
   }
   return Math.max(lines - 1, 0);
-}
-
-function collectWorksheetMeta(ws) {
-  const colMeta = {};
-  let totalFormulas = 0;
-  let totalUncachedFormulas = 0;
-  let totalExcelErrors = 0;
-
-  if (!ws || !ws["!ref"]) {
-    return { colMeta, totalFormulas, totalUncachedFormulas, totalExcelErrors };
-  }
-
-  const range = XLSX.utils.decode_range(ws["!ref"]);
-  const headerByColIdx = {};
-  for (let c = range.s.c; c <= range.e.c; c++) {
-    const hCell = ws[XLSX.utils.encode_cell({ r: range.s.r, c })];
-    const rawName = hCell && hCell.v !== undefined && hCell.v !== null ? String(hCell.v) : "";
-    if (rawName) {
-      headerByColIdx[c] = rawName;
-      if (!colMeta[rawName]) {
-        colMeta[rawName] = {
-          numCells: 0,
-          strCells: 0,
-          boolCells: 0,
-          excelDateCells: 0,
-          excelDateFmt: null,
-          excelCurrencyCells: 0,
-          excelPercentCells: 0,
-          excelErrors: 0,
-          uncachedFormulas: 0,
-          formulas: 0,
-        };
-      }
-    }
-  }
-
-  for (let r = range.s.r; r <= range.e.r; r++) {
-    for (let c = range.s.c; c <= range.e.c; c++) {
-      const addr = XLSX.utils.encode_cell({ r, c });
-      const cell = ws[addr];
-      if (!cell) continue;
-
-      const hasFormula = Boolean(cell.f);
-      const isStub = cell.t === "z";
-      const isEmptyVal = isStub || cell.v === undefined || cell.v === null || cell.v === "";
-      const isError =
-        cell.t === "e" ||
-        (typeof cell.v === "string" && EXCEL_ERROR_RE.test(cell.v.trim()));
-
-      if (hasFormula) {
-        totalFormulas += 1;
-        if (isEmptyVal && cell.t !== "e") totalUncachedFormulas += 1;
-      }
-      if (isError) totalExcelErrors += 1;
-
-      if (r === range.s.r) continue;
-      const colName = headerByColIdx[c];
-      if (colName && colMeta[colName]) {
-        const m = colMeta[colName];
-
-        if (hasFormula) {
-          m.formulas += 1;
-          if (isEmptyVal && cell.t !== "e") m.uncachedFormulas += 1;
-        }
-        if (isError) {
-          m.excelErrors += 1;
-        } else if (!isEmptyVal) {
-          if (cell.t === "n") {
-            m.numCells += 1;
-            if (cell.z && isExcelDateFormat(cell.z)) {
-              m.excelDateCells += 1;
-              if (!m.excelDateFmt) m.excelDateFmt = normalizeExcelDatePattern(cell.z);
-            } else if (cell.z && isExcelCurrencyFormat(cell.z)) {
-              m.excelCurrencyCells += 1;
-            } else if (cell.z && isExcelPercentFormat(cell.z)) {
-              m.excelPercentCells += 1;
-            }
-          } else if (cell.t === "d") {
-            m.excelDateCells += 1;
-            if (!m.excelDateFmt) m.excelDateFmt = "YYYY-MM-DD";
-          } else if (cell.t === "b") {
-            m.boolCells += 1;
-          } else if (cell.t === "s") {
-            m.strCells += 1;
-          }
-        }
-      }
-
-      if (isStub) {
-        delete ws[addr];
-      }
-    }
-  }
-
-  return { colMeta, totalFormulas, totalUncachedFormulas, totalExcelErrors };
 }
 
 export function profileSheet(rows, columns, colMetaMap = {}) {
@@ -420,7 +293,7 @@ export function profileSheet(rows, columns, colMetaMap = {}) {
   return { totalRows: total, avgNullPct, alertsCount, colProfiles };
 }
 
-export function extractFileSchema(fileName, buffer, sampleLimit = 2000) {
+export function extractFileSchema(fileName, buffer, sampleLimit = 2000, sheetOverrides = {}) {
   const isCsv = /\.csv$/i.test(fileName);
   const wb = XLSX.read(buffer, {
     type: "array",
@@ -433,33 +306,49 @@ export function extractFileSchema(fileName, buffer, sampleLimit = 2000) {
 
   const sheets = wb.SheetNames.map((sheetName) => {
     const ws = wb.Sheets[sheetName];
-    const merges = Array.isArray(ws["!merges"]) ? ws["!merges"].length : 0;
+    const override = sheetOverrides[sheetName] || {};
+    const excludeTotals = override.excludeTotals !== undefined ? Boolean(override.excludeTotals) : true;
+    const headerRowOverride =
+      typeof override.headerRowOverride === "number" && override.headerRowOverride >= 1
+        ? override.headerRowOverride
+        : null;
 
-    const { colMeta, totalFormulas, totalUncachedFormulas, totalExcelErrors } =
-      collectWorksheetMeta(ws);
+    const range = ws && ws["!ref"] ? XLSX.utils.decode_range(ws["!ref"]) : null;
+    const rawRowCount = range ? range.e.r - range.s.r + 1 : 0;
 
-    const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
-    const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" }).slice(0, 50);
-    const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+    const norm = normalizeWorksheet(ws, { headerRowOverride, excludeTotals });
+    const profile = profileSheet(norm.rows, norm.columns, norm.colMeta);
+    const totalRowsReal = csvTotal !== null ? csvTotal : norm.rows.length;
+    const isSampled =
+      rawRowCount >= sampleLimit && (csvTotal === null || csvTotal > sampleLimit);
 
-    const profile = profileSheet(rows, columns, colMeta);
-    const totalRowsReal = csvTotal !== null ? csvTotal : rows.length;
-    const isSampled = rows.length >= sampleLimit && (csvTotal === null || csvTotal > sampleLimit);
+    // En muestra parcial, evitar falso negativo de cuadre si el total real aún no se leyó
+    const normMeta = {
+      ...norm.normMeta,
+      excludeTotals,
+      headerRowOverride,
+      reconciliation:
+        isSampled && norm.normMeta.reconciliation && !norm.normMeta.reconciliation.matched
+          ? null
+          : norm.normMeta.reconciliation,
+    };
 
     return {
       sheetName,
-      columns,
-      merges,
-      formulas: totalFormulas,
-      uncachedFormulas: totalUncachedFormulas,
-      excelErrors: totalExcelErrors,
+      columns: norm.columns,
+      merges: norm.stats.merges,
+      formulas: norm.stats.formulas,
+      uncachedFormulas: norm.stats.uncachedFormulas,
+      excelErrors: norm.stats.excelErrors,
+      normMeta,
       profile,
       totalRowsReal,
       isSampled,
       sampleLimit,
-      sampleRows: rows.slice(0, 4),
-      previewRows: rows.slice(0, 50),
-      rawRows,
+      sampleRows: norm.rows.slice(0, 4),
+      previewRows: norm.rows.slice(0, 50),
+      rawRows: norm.rawRows,
+      rawRowsIndexed: norm.rawRowsIndexed,
     };
   });
   return { fileName, sheets };
@@ -469,6 +358,7 @@ export function buildAiSchemasPayload(effectiveFiles, { zeroDataMode = true } = 
   return effectiveFiles.map((f) => ({
     fileName: f.schema.fileName,
     sheets: f.schema.sheets.map((s) => {
+      const nm = s.normMeta;
       const base = {
         sheetName: s.sheetName,
         totalRows: s.totalRowsReal,
@@ -476,6 +366,19 @@ export function buildAiSchemasPayload(effectiveFiles, { zeroDataMode = true } = 
         ...(s.formulas > 0 ? { formulas: s.formulas } : {}),
         ...(s.uncachedFormulas > 0 ? { uncachedFormulas: s.uncachedFormulas } : {}),
         ...(s.excelErrors > 0 ? { excelErrors: s.excelErrors } : {}),
+        ...(nm?.wasNormalized
+          ? {
+              normalization: {
+                headerRow: nm.headerRow,
+                ...(nm.headerRowEnd > nm.headerRow ? { headerRowEnd: nm.headerRowEnd } : {}),
+                ...(nm.mergesResolved > 0 ? { mergesResolved: nm.mergesResolved } : {}),
+                ...(nm.totalsExcluded > 0 ? { totalsExcluded: nm.totalsExcluded } : {}),
+                ...(nm.reconciliation?.checked
+                  ? { totalMatched: nm.reconciliation.matched }
+                  : {}),
+              },
+            }
+          : {}),
         columns: (s.profile?.colProfiles || []).map((cp) => ({
           name: cp.name,
           type: cp.type,
@@ -494,6 +397,23 @@ export function buildAiSchemasPayload(effectiveFiles, { zeroDataMode = true } = 
       return base;
     }),
   }));
+}
+
+export function buildSheetConfigsMap(effectiveFiles) {
+  const map = {};
+  for (const f of effectiveFiles || []) {
+    const sheetsCfg = {};
+    for (const s of f.schema?.sheets || []) {
+      const nm = s.normMeta || {};
+      sheetsCfg[s.sheetName] = {
+        headerRow: nm.headerRow || 1,
+        headerRowEnd: nm.headerRowEnd || nm.headerRow || 1,
+        excludeTotals: nm.excludeTotals !== undefined ? Boolean(nm.excludeTotals) : true,
+      };
+    }
+    map[f.name] = sheetsCfg;
+  }
+  return map;
 }
 
 export function estimatePayloadTokens(obj) {

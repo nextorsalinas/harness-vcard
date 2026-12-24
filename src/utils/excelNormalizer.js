@@ -1,0 +1,664 @@
+import * as XLSX from "xlsx";
+
+const EXCEL_ERROR_RE = /^#(N\/A|REF!|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!|CALC!|SPILL!)$/i;
+const SUM_FORMULA_RE = /\b(SUM|SUBTOTAL|SUMA|SUBTOTALES)\s*\(/i;
+const TOTAL_LABEL_RE =
+  /^(gran\s+)?(sub\s*-?\s*)?total(\s+general|\s+global|\s+final|\s+acumulado|\s+neto|\s+por\b|\s+de\b|\s*:)?$|^total\s+[a-záéíóúñ0-9\s-]{1,40}$|^suma(\s+total|\s+general)?$/i;
+const DATE_STR_RE = /^(\d{4}-\d{2}-\d{2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/;
+const CURRENCY_OR_NUM_STR_RE = /^[\$\€\£]?\s*-?\d[\d.,]*\s*%?$/;
+
+function isEmptyCellVal(v) {
+  return v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+}
+
+function isExcelDateFormat(fmt) {
+  if (!fmt || typeof fmt !== "string") return false;
+  if (typeof XLSX.SSF?.is_date === "function") {
+    try {
+      if (XLSX.SSF.is_date(fmt)) return true;
+    } catch {
+      // ignore
+    }
+  }
+  const clean = fmt.replace(/"[^"]*"/g, "").replace(/\[[^\]]*\]/g, "");
+  return /[ymd]/i.test(clean) && !/[#0?%$€]/.test(clean);
+}
+
+function isNumericLike(val) {
+  if (typeof val === "number" && !Number.isNaN(val)) return true;
+  if (typeof val === "string") {
+    const s = val.trim();
+    if (!s || DATE_STR_RE.test(s)) return false;
+    return CURRENCY_OR_NUM_STR_RE.test(s);
+  }
+  return false;
+}
+
+function parseNumericValue(val) {
+  if (typeof val === "number" && !Number.isNaN(val)) return val;
+  if (typeof val !== "string") return null;
+  let s = val.trim();
+  if (!s || DATE_STR_RE.test(s) || EXCEL_ERROR_RE.test(s)) return null;
+  s = s.replace(/[\$\€\£%\s]/g, "");
+  if (!s) return null;
+  // Formato europeo 1.234,56 vs US/MX 1,234.56
+  if (/^-?\d{1,3}(\.\d{3})+,\d+$/.test(s)) {
+    s = s.replace(/\./g, "").replace(",", ".");
+  } else {
+    s = s.replace(/,/g, "");
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+function isHeaderTextCandidate(cell) {
+  if (!cell || isEmptyCellVal(cell.v) || cell.isError) return false;
+  if (cell.hasFormula) return false;
+  if (cell.t === "n" || cell.t === "d") return false;
+  const s = String(cell.v).trim();
+  if (!s || s.length > 80) return false;
+  if (DATE_STR_RE.test(s) || CURRENCY_OR_NUM_STR_RE.test(s)) return false;
+  return true;
+}
+
+function buildRowRawMatrix(ws, maxRawRows = 50) {
+  if (!ws || !ws["!ref"]) return [];
+  const range = XLSX.utils.decode_range(ws["!ref"]);
+  const endR = Math.min(range.e.r, range.s.r + maxRawRows - 1);
+  const out = [];
+  for (let r = range.s.r; r <= endR; r++) {
+    const rowVals = [];
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const cell = ws[XLSX.utils.encode_cell({ r, c })];
+      if (!cell || cell.t === "z") rowVals.push("");
+      else if (cell.t === "e") rowVals.push(cell.w || "#ERROR!");
+      else rowVals.push(cell.v ?? "");
+    }
+    out.push({ excelRow: r + 1, cells: rowVals });
+  }
+  return out;
+}
+
+/**
+ * Normaliza una hoja de Excel/CSV localmente (Capa 0):
+ * - Detecta fila de encabezado real (saltando títulos/espacios arriba) o respeta headerRowOverride (1-indexed).
+ * - Resuelve celdas combinadas en encabezados (multi-nivel) y cuerpo vertical (solo dentro del rango combinado).
+ * - Recorta columnas vacías/separadoras y filas vacías/notas al pie.
+ * - Detecta y separa filas de Totales/Subtotales (por fórmula SUM/SUBTOTAL o etiqueta Total) para evitar doble conteo.
+ * - Ejecuta cuadre automático sumando la tabla limpia contra el Total original detectado.
+ */
+export function normalizeWorksheet(ws, options = {}) {
+  const { headerRowOverride = null, excludeTotals = true } = options;
+
+  if (!ws || !ws["!ref"]) {
+    return {
+      columns: [],
+      rows: [],
+      rawRows: [],
+      rawRowsIndexed: [],
+      colMeta: {},
+      stats: { merges: 0, formulas: 0, uncachedFormulas: 0, excelErrors: 0 },
+      normMeta: {
+        headerRow: 1,
+        headerRowEnd: 1,
+        multiLevelHeader: false,
+        wasNormalized: false,
+        titleBanners: [],
+        mergesResolved: 0,
+        totalsExcluded: 0,
+        blankRowsSkipped: 0,
+        emptyColsTrimmed: 0,
+        footnotes: [],
+        reconciliation: null,
+        detectedTotals: [],
+      },
+    };
+  }
+
+  const range = XLSX.utils.decode_range(ws["!ref"]);
+  const numRows = range.e.r - range.s.r + 1;
+  const numCols = range.e.c - range.s.c + 1;
+  const merges = Array.isArray(ws["!merges"]) ? ws["!merges"] : [];
+
+  const rawRowsIndexed = buildRowRawMatrix(ws, 50);
+  const rawRows = rawRowsIndexed.map((r) => r.cells);
+
+  // 1. Construir matriz densa de celdas + conteos globales
+  let totalFormulas = 0;
+  let totalUncachedFormulas = 0;
+  let totalExcelErrors = 0;
+
+  const grid = Array.from({ length: numRows }, () => new Array(numCols).fill(null));
+
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const ri = r - range.s.r;
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const ci = c - range.s.c;
+      const cell = ws[XLSX.utils.encode_cell({ r, c })];
+      if (!cell) continue;
+
+      const hasFormula = Boolean(cell.f);
+      const isStub = cell.t === "z";
+      const isError =
+        cell.t === "e" ||
+        (typeof cell.v === "string" && EXCEL_ERROR_RE.test(cell.v.trim()));
+      const isEmptyVal = isStub || isEmptyCellVal(cell.v);
+
+      if (hasFormula) {
+        totalFormulas += 1;
+        if (isEmptyVal && !isError) totalUncachedFormulas += 1;
+      }
+      if (isError) totalExcelErrors += 1;
+
+      grid[ri][ci] = {
+        v: isStub ? "" : isError ? (cell.w || String(cell.v || "#ERROR!")) : cell.v,
+        t: cell.t,
+        z: cell.z || null,
+        hasFormula,
+        isStub,
+        isError,
+        isEmptyVal,
+        isSumFormula: Boolean(hasFormula && SUM_FORMULA_RE.test(String(cell.f || ""))),
+        fromMerge: false,
+      };
+    }
+  }
+
+  // Mapa rápido de merges por fila de inicio para detectar banners
+  const mergesByTopRow = new Map();
+  for (const m of merges) {
+    const r1 = m.s.r - range.s.r;
+    if (!mergesByTopRow.has(r1)) mergesByTopRow.set(r1, []);
+    mergesByTopRow.get(r1).push(m);
+  }
+
+  // 2. Detectar fila de encabezado (en índices relativos ri = 0..numRows-1)
+  const scanEnd = Math.min(numRows - 1, 30);
+
+  // Calcular ancho típico de fila de datos (excluyendo banners de 1 sola celda)
+  const rowCounts = [];
+  for (let ri = 0; ri <= scanEnd; ri++) {
+    let nonEmpty = 0;
+    for (let ci = 0; ci < numCols; ci++) {
+      const cell = grid[ri][ci];
+      if (cell && !cell.isEmptyVal) nonEmpty += 1;
+    }
+    if (nonEmpty >= 2) rowCounts.push(nonEmpty);
+  }
+  rowCounts.sort((a, b) => a - b);
+  const typicalWidth =
+    rowCounts.length > 0 ? rowCounts[Math.floor(rowCounts.length * 0.75)] : Math.max(numCols, 1);
+
+  const isWideBannerRow = (ri) => {
+    let nonEmpty = 0;
+    for (let ci = 0; ci < numCols; ci++) {
+      const cell = grid[ri][ci];
+      if (cell && !cell.isEmptyVal) nonEmpty += 1;
+    }
+    if (nonEmpty === 0) return false;
+    if (nonEmpty === 1 && typicalWidth >= 3) return true;
+    const rowMerges = mergesByTopRow.get(ri) || [];
+    const hasWideMerge = rowMerges.some(
+      (m) => m.e.r === m.s.r && m.e.c - m.s.c + 1 >= Math.max(3, Math.floor(typicalWidth * 0.6))
+    );
+    return hasWideMerge && nonEmpty <= 2;
+  };
+
+  let headerRowIdx = 0;
+  if (
+    typeof headerRowOverride === "number" &&
+    Number.isInteger(headerRowOverride) &&
+    headerRowOverride >= 1
+  ) {
+    headerRowIdx = Math.max(0, Math.min(numRows - 1, headerRowOverride - 1 - range.s.r));
+  } else {
+    let bestScore = -Infinity;
+    for (let ri = 0; ri <= scanEnd; ri++) {
+      let nonEmpty = 0;
+      let textHeaders = 0;
+      let numericOrDate = 0;
+      const uniq = new Set();
+
+      for (let ci = 0; ci < numCols; ci++) {
+        const cell = grid[ri][ci];
+        if (!cell || cell.isEmptyVal) continue;
+        nonEmpty += 1;
+        if (isHeaderTextCandidate(cell)) {
+          textHeaders += 1;
+          uniq.add(String(cell.v).trim().toLowerCase());
+        } else if (cell.t === "n" || cell.t === "d" || isNumericLike(cell.v) || DATE_STR_RE.test(String(cell.v).trim())) {
+          numericOrDate += 1;
+        }
+      }
+
+      if (nonEmpty === 0) continue;
+      if (typicalWidth >= 2 && nonEmpty < 2) continue;
+
+      let score = 0;
+      if (isWideBannerRow(ri)) score -= 120;
+
+      const density = Math.min(nonEmpty / Math.max(typicalWidth, 1), 1.2);
+      const textRatio = textHeaders / nonEmpty;
+      const numRatio = numericOrDate / nonEmpty;
+      const uniqRatio = uniq.size / nonEmpty;
+
+      score += density * 40;
+      score += textRatio * 35;
+      score -= numRatio * 30;
+      score += uniqRatio * 20;
+
+      // Buscar siguiente fila no vacía para evaluar transición encabezado -> datos
+      let nextRi = ri + 1;
+      while (nextRi < numRows) {
+        let cnt = 0;
+        for (let ci = 0; ci < numCols; ci++) {
+          if (grid[nextRi][ci] && !grid[nextRi][ci].isEmptyVal) cnt += 1;
+        }
+        if (cnt > 0) break;
+        nextRi += 1;
+      }
+      if (nextRi < numRows) {
+        let nextNonEmpty = 0;
+        let nextDataLike = 0;
+        for (let ci = 0; ci < numCols; ci++) {
+          const nc = grid[nextRi][ci];
+          if (!nc || nc.isEmptyVal) continue;
+          nextNonEmpty += 1;
+          if (
+            nc.t === "n" ||
+            nc.t === "d" ||
+            nc.hasFormula ||
+            isNumericLike(nc.v) ||
+            DATE_STR_RE.test(String(nc.v).trim())
+          ) {
+            nextDataLike += 1;
+          }
+        }
+        if (nextNonEmpty >= Math.max(2, Math.floor(nonEmpty * 0.5))) {
+          score += 12;
+          if (nextDataLike > 0 && nextDataLike / nextNonEmpty > numRatio) {
+            score += 22;
+          }
+        }
+      }
+
+      // Ligera preferencia por filas superiores en empate
+      score -= ri * 0.4;
+
+      if (score > bestScore) {
+        bestScore = score;
+        headerRowIdx = ri;
+      }
+    }
+  }
+
+  // 3. Detectar encabezado multi-nivel (2 pisos: fila inmediatamente arriba con merges de grupo)
+  let headerStartIdx = headerRowIdx;
+  const headerEndIdx = headerRowIdx;
+  let multiLevelHeader = false;
+
+  if (headerRowOverride === null && headerRowIdx >= 1) {
+    const prevRi = headerRowIdx - 1;
+    const prevMerges = (mergesByTopRow.get(prevRi) || []).filter(
+      (m) => m.e.r === m.s.r && m.e.c > m.s.c
+    );
+    const hasSubGroupMerges =
+      prevMerges.length >= 1 &&
+      !isWideBannerRow(prevRi) &&
+      prevMerges.every((m) => m.e.c - m.s.c + 1 < Math.max(numCols, 3));
+
+    if (hasSubGroupMerges) {
+      let prevTextCount = 0;
+      for (let ci = 0; ci < numCols; ci++) {
+        if (isHeaderTextCandidate(grid[prevRi][ci])) prevTextCount += 1;
+      }
+      if (prevTextCount >= 1) {
+        headerStartIdx = prevRi;
+        multiLevelHeader = true;
+      }
+    }
+  }
+
+  // 4. Extraer títulos / banners arriba del encabezado
+  const titleBanners = [];
+  for (let ri = 0; ri < headerStartIdx; ri++) {
+    const parts = [];
+    for (let ci = 0; ci < numCols; ci++) {
+      const cell = grid[ri][ci];
+      if (cell && !cell.isEmptyVal && !cell.isError) {
+        const txt = String(cell.v).trim();
+        if (txt && !parts.includes(txt)) parts.push(txt);
+      }
+    }
+    if (parts.length > 0) titleBanners.push(parts.join(" — "));
+  }
+
+  // 5. Resolver merges en banda de encabezados y en cuerpo de datos (NUNCA banners arriba)
+  let mergesResolved = 0;
+  for (const m of merges) {
+    const r1 = m.s.r - range.s.r;
+    const r2 = Math.min(numRows - 1, m.e.r - range.s.r);
+    const c1 = m.s.c - range.s.c;
+    const c2 = Math.min(numCols - 1, m.e.c - range.s.c);
+    if (r2 < headerStartIdx) continue; // Banner arriba del encabezado: no propagar
+    const src = grid[r1]?.[c1];
+    if (!src || src.isEmptyVal) continue;
+
+    // Solo propagar si cae dentro de encabezados o es merge vertical/bloque en cuerpo
+    const inHeader = r1 <= headerEndIdx;
+    const inBody = r1 > headerEndIdx;
+    if (!inHeader && !inBody) continue;
+
+    let changed = false;
+    for (let r = Math.max(r1, headerStartIdx); r <= r2; r++) {
+      for (let c = c1; c <= c2; c++) {
+        if (r === r1 && c === c1) continue;
+        if (!grid[r][c] || grid[r][c].isEmptyVal) {
+          grid[r][c] = {
+            ...src,
+            hasFormula: false,
+            isSumFormula: false,
+            fromMerge: true,
+          };
+          changed = true;
+        }
+      }
+    }
+    if (changed) mergesResolved += 1;
+  }
+
+  // 6. Construir encabezados limpios y recortar columnas completamente vacías
+  const activeColIndices = [];
+  const rawColNames = [];
+  let emptyColsTrimmed = 0;
+
+  for (let ci = 0; ci < numCols; ci++) {
+    const headerParts = [];
+    for (let r = headerStartIdx; r <= headerEndIdx; r++) {
+      const cell = grid[r][ci];
+      if (cell && !cell.isEmptyVal) {
+        const s = String(cell.v).trim();
+        if (s && headerParts[headerParts.length - 1] !== s) {
+          headerParts.push(s);
+        }
+      }
+    }
+    let hasBodyData = false;
+    for (let r = headerEndIdx + 1; r < numRows; r++) {
+      const cell = grid[r][ci];
+      if (cell && !cell.isEmptyVal) {
+        hasBodyData = true;
+        break;
+      }
+    }
+    if (headerParts.length === 0 && !hasBodyData) {
+      emptyColsTrimmed += 1;
+      continue;
+    }
+    activeColIndices.push(ci);
+    rawColNames.push(headerParts.length > 0 ? headerParts.join(" > ") : `Columna_${activeColIndices.length}`);
+  }
+
+  // Deduplicar nombres de columnas
+  const nameCounts = {};
+  const columns = rawColNames.map((name) => {
+    const count = (nameCounts[name] || 0) + 1;
+    nameCounts[name] = count;
+    return count === 1 ? name : `${name}_${count}`;
+  });
+
+  // 7. Recorrer cuerpo: detectar filas vacías, notas al pie y Totales/Subtotales
+  const bodyIndices = [];
+  for (let ri = headerEndIdx + 1; ri < numRows; ri++) {
+    bodyIndices.push(ri);
+  }
+
+  // Recortar filas vacías al final y detectar notas al pie (bloques de 1 sola celda tras fila vacía al final)
+  const footnotes = [];
+  let endBodyPtr = bodyIndices.length - 1;
+  let sawTrailingBlank = false;
+  while (endBodyPtr >= 0) {
+    const ri = bodyIndices[endBodyPtr];
+    let nonEmpty = 0;
+    let firstText = "";
+    let hasNum = false;
+    for (const ci of activeColIndices) {
+      const cell = grid[ri][ci];
+      if (cell && !cell.isEmptyVal) {
+        nonEmpty += 1;
+        if (!firstText) firstText = String(cell.v).trim();
+        if (isNumericLike(cell.v) || cell.isSumFormula) hasNum = true;
+      }
+    }
+    if (nonEmpty === 0) {
+      sawTrailingBlank = true;
+      endBodyPtr -= 1;
+      continue;
+    }
+    // Nota al pie: 1 sola celda de texto sin números (ej. "*Cifras en miles", "Fuente: ERP")
+    const looksLikeFootnote =
+      nonEmpty === 1 &&
+      !hasNum &&
+      activeColIndices.length >= 3 &&
+      (sawTrailingBlank || /^(\*|nota|fuente|observaci[oó]n|elabor[oó]|cifras)/i.test(firstText));
+
+    if (looksLikeFootnote) {
+      footnotes.unshift(firstText);
+      endBodyPtr -= 1;
+      continue;
+    }
+    break;
+  }
+
+  const effectiveBodyIndices = bodyIndices.slice(0, endBodyPtr + 1);
+
+  const rows = [];
+  const detectedTotals = [];
+  let blankRowsSkipped = 0;
+
+  // Inicializar colMeta por columna limpia
+  const colMeta = {};
+  for (const col of columns) {
+    colMeta[col] = {
+      numCells: 0,
+      strCells: 0,
+      boolCells: 0,
+      excelDateCells: 0,
+      excelDateFmt: null,
+      excelCurrencyCells: 0,
+      excelPercentCells: 0,
+      excelErrors: 0,
+      uncachedFormulas: 0,
+      formulas: 0,
+    };
+  }
+
+  for (const ri of effectiveBodyIndices) {
+    let nonEmpty = 0;
+    let sumFormulaCount = 0;
+    let firstTextLabel = "";
+    let firstTextColIdx = -1;
+    let numericCount = 0;
+
+    for (let k = 0; k < activeColIndices.length; k++) {
+      const ci = activeColIndices[k];
+      const cell = grid[ri][ci];
+      if (!cell || cell.isEmptyVal) continue;
+      nonEmpty += 1;
+      if (cell.isSumFormula) sumFormulaCount += 1;
+      if (firstTextColIdx === -1 && !isNumericLike(cell.v) && !cell.isError) {
+        firstTextLabel = String(cell.v).trim();
+        firstTextColIdx = k;
+      }
+      if (isNumericLike(cell.v) || cell.t === "n") numericCount += 1;
+    }
+
+    if (nonEmpty === 0) {
+      blankRowsSkipped += 1;
+      continue;
+    }
+
+    const labelMatchesTotal =
+      firstTextColIdx >= 0 && firstTextColIdx <= 2 && TOTAL_LABEL_RE.test(firstTextLabel);
+    const isTotalRow =
+      (sumFormulaCount > 0 && (labelMatchesTotal || nonEmpty <= Math.max(activeColIndices.length - 1, 2))) ||
+      (labelMatchesTotal && numericCount >= 1);
+
+    if (isTotalRow) {
+      const numericValues = {};
+      for (let k = 0; k < activeColIndices.length; k++) {
+        const ci = activeColIndices[k];
+        const cell = grid[ri][ci];
+        if (!cell || cell.isEmptyVal || cell.isError) continue;
+        const parsed = parseNumericValue(cell.v);
+        if (parsed !== null) {
+          numericValues[columns[k]] = parsed;
+        }
+      }
+      detectedTotals.push({
+        excelRow: range.s.r + ri + 1,
+        label: firstTextLabel || "Total (fórmula SUM)",
+        byFormula: sumFormulaCount > 0,
+        isGrandTotal:
+          /gran\s+total|total\s+general|total\s+global|suma\s+total/i.test(firstTextLabel) ||
+          ri === effectiveBodyIndices[effectiveBodyIndices.length - 1],
+        numericValues,
+      });
+      if (excludeTotals) continue;
+    }
+
+    const rowObj = {};
+    for (let k = 0; k < activeColIndices.length; k++) {
+      const ci = activeColIndices[k];
+      const colName = columns[k];
+      const cell = grid[ri][ci];
+      const m = colMeta[colName];
+
+      if (!cell || cell.isEmptyVal) {
+        rowObj[colName] = "";
+        if (cell?.hasFormula && !cell.isError) {
+          m.formulas += 1;
+          m.uncachedFormulas += 1;
+        }
+        continue;
+      }
+
+      rowObj[colName] = cell.v;
+
+      if (cell.hasFormula) {
+        m.formulas += 1;
+      }
+      if (cell.isError) {
+        m.excelErrors += 1;
+      } else if (cell.t === "n") {
+        m.numCells += 1;
+        if (cell.z && isExcelDateFormat(cell.z)) {
+          m.excelDateCells += 1;
+          if (!m.excelDateFmt) {
+            const lower = cell.z.toLowerCase();
+            if (/yyyy[-/]mm[-/]dd/.test(lower)) m.excelDateFmt = "YYYY-MM-DD";
+            else if (/dd[-/]mm[-/]yy/.test(lower)) m.excelDateFmt = "DD/MM/YYYY";
+            else if (/mm[-/]dd[-/]yy/.test(lower)) m.excelDateFmt = "MM/DD/YYYY";
+            else m.excelDateFmt = "fecha Excel";
+          }
+        } else if (cell.z && /[\$\€\£]|MXN|USD/i.test(cell.z)) {
+          m.excelCurrencyCells += 1;
+        } else if (cell.z && cell.z.includes("%")) {
+          m.excelPercentCells += 1;
+        }
+      } else if (cell.t === "d") {
+        m.excelDateCells += 1;
+        if (!m.excelDateFmt) m.excelDateFmt = "YYYY-MM-DD";
+      } else if (cell.t === "b") {
+        m.boolCells += 1;
+      } else if (cell.t === "s") {
+        m.strCells += 1;
+      }
+    }
+    rows.push(rowObj);
+  }
+
+  // 8. Cuadre automático contra el Total original (solo cuando se excluyeron totales)
+  let reconciliation = null;
+  if (excludeTotals && detectedTotals.length > 0 && rows.length > 0) {
+    // Preferir Gran Total o el último total detectado
+    const targetTotal =
+      [...detectedTotals].reverse().find((t) => t.isGrandTotal && Object.keys(t.numericValues).length > 0) ||
+      [...detectedTotals].reverse().find((t) => Object.keys(t.numericValues).length > 0);
+
+    if (targetTotal) {
+      const checkedCols = [];
+      for (const [colName, expected] of Object.entries(targetTotal.numericValues)) {
+        let actual = 0;
+        let validNums = 0;
+        for (const r of rows) {
+          const n = parseNumericValue(r[colName]);
+          if (n !== null) {
+            actual += n;
+            validNums += 1;
+          }
+        }
+        if (validNums === 0) continue;
+        const diff = Number((actual - expected).toFixed(4));
+        const tol = Math.max(0.02, Math.abs(expected) * 1e-6);
+        checkedCols.push({
+          col: colName,
+          expected: Number(expected.toFixed(2)),
+          actual: Number(actual.toFixed(2)),
+          diff: Number(diff.toFixed(2)),
+          ok: Math.abs(diff) <= tol,
+        });
+      }
+      if (checkedCols.length > 0) {
+        reconciliation = {
+          checked: true,
+          matched: checkedCols.every((c) => c.ok),
+          label: targetTotal.label,
+          totalRowExcel: targetTotal.excelRow,
+          columns: checkedCols,
+        };
+      }
+    }
+  }
+
+  const headerRowExcel = range.s.r + headerStartIdx + 1;
+  const headerRowEndExcel = range.s.r + headerEndIdx + 1;
+  const totalsExcludedCount = excludeTotals ? detectedTotals.length : 0;
+
+  const wasNormalized =
+    headerRowExcel > 1 ||
+    multiLevelHeader ||
+    mergesResolved > 0 ||
+    totalsExcludedCount > 0 ||
+    blankRowsSkipped > 0 ||
+    emptyColsTrimmed > 0 ||
+    footnotes.length > 0;
+
+  return {
+    columns,
+    rows,
+    rawRows,
+    rawRowsIndexed,
+    colMeta,
+    stats: {
+      merges: merges.length,
+      formulas: totalFormulas,
+      uncachedFormulas: totalUncachedFormulas,
+      excelErrors: totalExcelErrors,
+    },
+    normMeta: {
+      headerRow: headerRowExcel,
+      headerRowEnd: headerRowEndExcel,
+      multiLevelHeader,
+      wasNormalized,
+      titleBanners,
+      mergesResolved,
+      totalsExcluded: totalsExcludedCount,
+      blankRowsSkipped,
+      emptyColsTrimmed,
+      footnotes,
+      reconciliation,
+      detectedTotals,
+    },
+  };
+}
