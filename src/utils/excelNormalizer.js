@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { computeSha256Hex } from "./excelAudit";
 
 const EXCEL_ERROR_RE = /^#(N\/A|REF!|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!|CALC!|SPILL!)$/i;
 const SUM_FORMULA_RE = /\b(SUM|SUBTOTAL|SUMA|SUBTOTALES)\s*\(/i;
@@ -701,15 +702,159 @@ function excelSerialToUtcDate(serial) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+function summarizeSheetActions(sheetName, normMeta, stats, columns, colProfiles = []) {
+  const actions = [];
+  const nm = normMeta || {};
+  const colCount = (columns || []).length;
+
+  if (nm.multiLevelHeader && nm.headerRowEnd > nm.headerRow) {
+    actions.push(
+      `Hoja "${sheetName}": encabezados multi-nivel en filas ${nm.headerRow}–${nm.headerRowEnd} aplanados a ${colCount} columnas limpias.`
+    );
+  } else if ((nm.headerRow || 1) > 1) {
+    actions.push(
+      `Hoja "${sheetName}": encabezado detectado en fila ${nm.headerRow} (${colCount} columnas); se eliminaron ${nm.headerRow - 1} fila(s) superiores.`
+    );
+  } else {
+    actions.push(`Hoja "${sheetName}": tabla estructurada desde fila 1 (${colCount} columnas).`);
+  }
+
+  if ((nm.titleBanners?.length || 0) > 0) {
+    actions.push(
+      `Hoja "${sheetName}": ${nm.titleBanners.length} fila(s) de título/banner eliminadas arriba de la tabla.`
+    );
+  }
+  if ((stats?.merges || 0) > 0) {
+    actions.push(
+      `Hoja "${sheetName}": ${stats.merges} celda(s) combinada(s) eliminadas${
+        nm.mergesResolved > 0 ? ` (${nm.mergesResolved} propagadas en encabezados/jerarquías)` : ""
+      }.`
+    );
+  }
+  if ((nm.totalsExcluded || 0) > 0) {
+    const labels = (nm.detectedTotals || [])
+      .map((t) => t.label)
+      .filter(Boolean)
+      .slice(0, 6)
+      .join(", ");
+    const recText = nm.reconciliation?.checked
+      ? nm.reconciliation.matched
+        ? ` · Cuadre exacto verificado contra "${nm.reconciliation.label}".`
+        : ` · Revisar diferencia contra "${nm.reconciliation.label}".`
+      : "";
+    actions.push(
+      `Hoja "${sheetName}": ${nm.totalsExcluded} fila(s) resumen separadas (${labels || "Totales"})${recText}`
+    );
+  }
+  if ((stats?.formulas || 0) > 0) {
+    const preservedFmts = Array.from(
+      new Set(
+        (colProfiles || [])
+          .filter((cp) => cp.type === "moneda" || cp.type === "fecha" || cp.type === "porcentaje")
+          .map((cp) => (cp.type === "moneda" ? "moneda ($#,##0.00)" : cp.type === "fecha" ? "fecha (dd/mm/yyyy)" : "porcentaje (%)"))
+      )
+    );
+    actions.push(
+      `Hoja "${sheetName}": ${stats.formulas.toLocaleString()} fórmula(s) convertidas a valores puros${
+        preservedFmts.length ? ` conservando formato de ${preservedFmts.join(", ")}` : ""
+      }.`
+    );
+  }
+  const extra = [];
+  if ((nm.blankRowsSkipped || 0) > 0) extra.push(`${nm.blankRowsSkipped} fila(s) en blanco`);
+  if ((nm.emptyColsTrimmed || 0) > 0) extra.push(`${nm.emptyColsTrimmed} columna(s) vacía(s)`);
+  if ((nm.footnotes?.length || 0) > 0) extra.push(`${nm.footnotes.length} nota(s) al pie`);
+  if (extra.length > 0) {
+    actions.push(`Hoja "${sheetName}": se recortaron ${extra.join(", ")}.`);
+  }
+
+  return actions;
+}
+
+/**
+ * Construye un plan determinístico 100% local (0 llamadas a la IA) que resume
+ * exactamente qué limpieza se aplicará al archivo activo.
+ */
+export function buildLocalCleanPlan(activeFile, { includeAuditSheet = true } = {}) {
+  if (!activeFile?.schema?.sheets?.length) return null;
+  const baseName = String(activeFile.name || "reporte").replace(/\.(xlsx|xls|csv)$/i, "");
+  const outFilename = `${baseName}_limpio.xlsx`;
+
+  const joins = [];
+  const sheets = [];
+  let totalCleanRows = 0;
+  let totalFormulas = 0;
+  let totalMerges = 0;
+  let totalSummaries = 0;
+
+  for (const s of activeFile.schema.sheets) {
+    const rowCount = s.profile?.totalRows ?? s.totalRowsReal ?? 0;
+    totalCleanRows += rowCount;
+    totalFormulas += s.formulas || 0;
+    totalMerges += s.merges || 0;
+    totalSummaries += s.normMeta?.totalsExcluded || 0;
+
+    const sheetActions = summarizeSheetActions(
+      s.sheetName,
+      s.normMeta,
+      { merges: s.merges, formulas: s.formulas },
+      s.columns,
+      s.profile?.colProfiles || []
+    );
+    joins.push(...sheetActions);
+
+    sheets.push({
+      name: s.sheetName,
+      description: `${rowCount.toLocaleString()} filas limpias · ${s.columns.length} columnas · valores puros con formato moneda/fecha conservado`,
+    });
+  }
+
+  if (includeAuditSheet) {
+    sheets.push({
+      name: "Auditoria",
+      description: "Huellas SHA-256, conciliación de filas/totales y bitácora exacta de limpieza",
+    });
+  }
+
+  const parts = [];
+  if (totalMerges > 0) parts.push(`${totalMerges} celdas combinadas`);
+  if (totalFormulas > 0) parts.push(`${totalFormulas.toLocaleString()} fórmulas convertidas a valores`);
+  if (totalSummaries > 0) parts.push(`${totalSummaries} filas resumen separadas`);
+
+  const summary = `Limpieza estructural 100% local (sin IA) de "${activeFile.name}": ${totalCleanRows.toLocaleString()} registros limpios en ${activeFile.schema.sheets.length} hoja(s)${
+    parts.length ? ` (${parts.join(", ")})` : ""
+  }, listos para usar o cruzar con otras tablas.`;
+
+  return {
+    isLocalClean: true,
+    sourceFileName: activeFile.name,
+    summary,
+    joins,
+    mappings: [],
+    sheets,
+    charts: [],
+    filename: outFilename,
+  };
+}
+
 /**
  * Exporta todas las hojas del archivo ya normalizadas a un .xlsx limpio:
  * - Sin títulos/banners arriba, sin celdas combinadas, sin filas resumen duplicadas y sin fórmulas (solo valores puros).
  * - Conserva formato original de moneda ($#,##0.00), fecha (dd/mm/yyyy), porcentaje (0.0%) y ceros a la izquierda (@).
  * - Procesa el archivo completo (sin límite de muestreo de vista previa), 100% local en el navegador.
+ * - Opcionalmente adjunta hoja Auditoria y devuelve reporte de auditoría con SHA-256.
  */
-export async function exportCleanWorkbookXlsx(fileName, buffer, sheetOverrides = {}) {
+export async function exportCleanWorkbookXlsx(
+  fileName,
+  buffer,
+  sheetOverrides = {},
+  { includeAuditSheet = false, isAnonymized = false } = {}
+) {
   const mod = await import("exceljs");
   const ExcelJS = mod.default || mod;
+
+  const inputSha256 = await computeSha256Hex(buffer);
+  const executedAt = new Date().toISOString();
 
   const srcWb = XLSX.read(buffer, {
     type: "array",
@@ -721,6 +866,12 @@ export async function exportCleanWorkbookXlsx(fileName, buffer, sheetOverrides =
   const outWb = new ExcelJS.Workbook();
   outWb.created = new Date();
   let totalRows = 0;
+
+  const auditInputs = [];
+  const auditOutputs = [];
+  const auditChecksums = [];
+  const auditNotes = [];
+  const auditWarnings = [];
 
   for (const sheetName of srcWb.SheetNames) {
     const wsSrc = srcWb.Sheets[sheetName];
@@ -734,6 +885,71 @@ export async function exportCleanWorkbookXlsx(fileName, buffer, sheetOverrides =
     const norm = normalizeWorksheet(wsSrc, { headerRowOverride, excludeTotals });
     const safeName = String(sheetName || "Datos").replace(/[\*\?\:\/\\\[\]]/g, "_").slice(0, 31) || "Datos";
     const wsOut = outWb.addWorksheet(safeName);
+
+    const colProfilesLike = norm.columns.map((col) => {
+      const m = norm.colMeta?.[col] || {};
+      const type =
+        m.excelDateCells > 0
+          ? "fecha"
+          : m.excelCurrencyCells > 0
+            ? "moneda"
+            : m.excelPercentCells > 0
+              ? "porcentaje"
+              : "texto";
+      return { name: col, type };
+    });
+    auditNotes.push(...summarizeSheetActions(sheetName, norm.normMeta, norm.stats, norm.columns, colProfilesLike));
+
+    // Sumas numéricas por columna para auditoría
+    const numericSums = {};
+    for (const col of norm.columns) {
+      const m = norm.colMeta?.[col] || {};
+      if (m.excelDateCells > 0) continue;
+      let sum = 0;
+      let count = 0;
+      for (const r of norm.rows) {
+        const v = r[col];
+        if (typeof v === "number" && Number.isFinite(v)) {
+          sum += v;
+          count += 1;
+        }
+      }
+      if (count > 0) numericSums[col] = Number(sum.toFixed(2));
+    }
+
+    auditInputs.push({
+      file: fileName,
+      sheet: sheetName,
+      rows: norm.rows.length,
+      columns: norm.columns,
+      numericSums,
+      sha256: inputSha256,
+      sizeBytes: buffer?.length || 0,
+      isAnonymized: Boolean(isAnonymized),
+    });
+    auditOutputs.push({
+      sheetName: safeName,
+      rows: norm.rows.length,
+      columns: norm.columns,
+      numericSums,
+      formulaCells: 0,
+    });
+
+    if (norm.normMeta.reconciliation?.checked) {
+      const rec = norm.normMeta.reconciliation;
+      for (const c of rec.columns) {
+        auditChecksums.push({
+          column: `${sheetName}: ${c.col}`,
+          inputSum: c.expected,
+          outputSum: c.actual,
+          diff: c.diff,
+          matched: c.ok,
+        });
+      }
+      if (!rec.matched) {
+        auditWarnings.push(`Hoja "${sheetName}": revisa diferencia contra "${rec.label}" (fila ${rec.totalRowExcel}).`);
+      }
+    }
 
     if (norm.columns.length === 0) continue;
 
@@ -797,10 +1013,99 @@ export async function exportCleanWorkbookXlsx(fileName, buffer, sheetOverrides =
     });
   }
 
-  const outBuf = await outWb.xlsx.writeBuffer();
-  const bytes = outBuf instanceof Uint8Array ? outBuf : new Uint8Array(outBuf);
   const baseName = String(fileName || "tabla").replace(/\.(xlsx|xls|csv)$/i, "");
   const outName = `${baseName}_limpio.xlsx`;
+  const primaryInRows = auditInputs[0]?.rows ?? totalRows;
+  const primaryOutRows = auditOutputs[0]?.rows ?? totalRows;
+
+  // Adjuntar hoja Auditoria cuando se solicita
+  if (includeAuditSheet && !outWb.getWorksheet("Auditoria")) {
+    const wsAud = outWb.addWorksheet("Auditoria");
+    wsAud.mergeCells("A1:E1");
+    const titleCell = wsAud.getCell("A1");
+    titleCell.value = "CERTIFICADO DE AUDITORIA — LIMPIEZA LOCAL (0 LLAMADAS IA)";
+    titleCell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 11 };
+    titleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F172A" } };
+    wsAud.getRow(1).height = 24;
+
+    const addSection = (label) => {
+      const r = wsAud.addRow([label]);
+      const rNum = r.number;
+      wsAud.mergeCells(`A${rNum}:E${rNum}`);
+      r.getCell(1).font = { bold: true, color: { argb: "FFFFFFFF" }, size: 10 };
+      r.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
+    };
+
+    wsAud.addRow([]);
+    const meta = [
+      ["Fecha de ejecucion (UTC)", executedAt],
+      ["Modo de ejecucion", "Limpieza estructural 100% local (0 llamadas IA)"],
+      ["Privacidad", "0 bytes enviados fuera del navegador"],
+      ["Archivo origen", fileName],
+      ["SHA-256 origen", inputSha256],
+      ["Archivo generado", outName],
+      ["Filas totales limpias", totalRows],
+    ];
+    for (const [k, v] of meta) {
+      const r = wsAud.addRow([k, v]);
+      r.getCell(1).font = { bold: true, size: 9 };
+    }
+
+    wsAud.addRow([]);
+    addSection("1. ACCIONES DE LIMPIEZA APLICADAS");
+    for (const note of auditNotes) {
+      wsAud.addRow(["•", note]);
+    }
+
+    if (auditChecksums.length > 0) {
+      wsAud.addRow([]);
+      addSection("2. CUADRE CONTRA TOTALES ORIGINALES");
+      const th = wsAud.addRow(["Columna", "Total original", "Suma limpia", "Diferencia", "Estado"]);
+      th.eachCell((c) => {
+        c.font = { bold: true, size: 9 };
+        c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
+      });
+      for (const cs of auditChecksums) {
+        const r = wsAud.addRow([cs.column, cs.inputSum, cs.outputSum, cs.diff, cs.matched ? "CUADRA" : "DIFERENCIA"]);
+        r.getCell(5).fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: cs.matched ? "FFDCFCE7" : "FFFEF3C7" },
+        };
+      }
+    }
+
+    [28, 48, 16, 16, 16].forEach((w, idx) => {
+      wsAud.getColumn(idx + 1).width = w;
+    });
+  }
+
+  const outBuf = await outWb.xlsx.writeBuffer();
+  const bytes = outBuf instanceof Uint8Array ? outBuf : new Uint8Array(outBuf);
+  const outputSha256 = await computeSha256Hex(bytes);
+
+  const audit = {
+    executedAt,
+    executionMode: "clean",
+    privacyMode: "100% local sin IA (0 bytes enviados)",
+    recipeName: null,
+    outputFilename: outName,
+    outputSha256,
+    inputs: auditInputs,
+    outputs: auditOutputs,
+    primaryInputRows: primaryInRows,
+    primaryOutputRows: primaryOutRows,
+    joinType: null,
+    unmatchedRows: 0,
+    filtersApplied: [],
+    notes: auditNotes,
+    checksums: auditChecksums,
+    warnings: auditWarnings,
+    formulaCellsOut: 0,
+    auditSheetIncluded: Boolean(includeAuditSheet),
+    code: "",
+  };
+
   return {
     filename: outName,
     bytes,
@@ -809,6 +1114,8 @@ export async function exportCleanWorkbookXlsx(fileName, buffer, sheetOverrides =
     }),
     sheetCount: outWb.worksheets.length,
     totalRows,
+    audit,
   };
 }
+
 

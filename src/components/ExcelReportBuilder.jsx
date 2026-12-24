@@ -34,6 +34,7 @@ import {
   Check,
   FileCode2,
   Zap,
+  ArrowRight,
 } from "lucide-react";
 import { runExcelReportPython } from "../utils/excelReportEngine";
 import {
@@ -50,7 +51,10 @@ import {
   autoMatchRecipeFiles,
   validateRecipeMapping,
 } from "../utils/excelAudit";
-import { exportCleanWorkbookXlsx } from "../utils/excelNormalizer";
+import {
+  exportCleanWorkbookXlsx,
+  buildLocalCleanPlan,
+} from "../utils/excelNormalizer";
 
 const CHART_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"];
 
@@ -434,6 +438,18 @@ export default function ExcelReportBuilder() {
     };
   };
 
+  const proceedLocalCleanPlan = () => {
+    if (!activeFile) return;
+    const localPlan = buildLocalCleanPlan(activeFile, { includeAuditSheet });
+    if (!localPlan) return;
+    setErrorMsg("");
+    setResultFile(null);
+    setResultCharts([]);
+    setResultAudit(null);
+    setPlan(localPlan);
+    setStep("confirm");
+  };
+
   const approveAndRun = async () => {
     if (!plan || files.length === 0) return;
     setErrorMsg("");
@@ -446,6 +462,37 @@ export default function ExcelReportBuilder() {
 
     try {
       const currentFiles = materializeEffectiveFiles();
+
+      // Flujo 100% local sin IA ni Pyodide cuando el usuario solo quiere limpiar el archivo
+      if (plan.isLocalClean) {
+        setStatusMsg("Generando archivo Excel limpio localmente (0 llamadas IA)...");
+        const target =
+          currentFiles.find((f) => f.name === plan.sourceFileName) || currentFiles[0];
+        const clean = await exportCleanWorkbookXlsx(
+          target.name,
+          target.bytes,
+          target.sheetOverrides || {},
+          {
+            includeAuditSheet,
+            isAnonymized: Boolean(target.isAnonymized),
+          }
+        );
+        const previewSchema = extractFileSchema(clean.filename, clean.bytes);
+        setCode("");
+        setResultFile({
+          filename: clean.filename,
+          bytes: clean.bytes,
+          blob: clean.blob,
+          schema: previewSchema,
+          isAnonymized: Boolean(target.isAnonymized),
+        });
+        setResultCharts([]);
+        setResultAudit(clean.audit);
+        setResultSheetIdx(0);
+        setStep("done");
+        return;
+      }
+
       const compactSchemas = buildCompactSchemas(currentFiles);
       setStatusMsg("Preparando procesamiento...");
       const genRes = await fetch("/api/excel-report-ai", {
@@ -1273,15 +1320,17 @@ export default function ExcelReportBuilder() {
                   >
                     Regresar
                   </button>
-                  <button
-                    type="button"
-                    onClick={exportRecipeJson}
-                    title="Guarda esta receta verificada para re-ejecutarla después 100% local y sin llamadas a la IA"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1c1c20] border border-emerald-500/40 hover:bg-[#27272A] text-emerald-300 text-xs font-medium"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    Guardar receta
-                  </button>
+                  {(resultAudit?.code || code) && (
+                    <button
+                      type="button"
+                      onClick={exportRecipeJson}
+                      title="Guarda esta receta verificada para re-ejecutarla después 100% local y sin llamadas a la IA"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1c1c20] border border-emerald-500/40 hover:bg-[#27272A] text-emerald-300 text-xs font-medium"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      Guardar receta
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={approveResult}
@@ -1316,9 +1365,11 @@ export default function ExcelReportBuilder() {
                   <div className="flex items-center gap-3 flex-wrap">
                     <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
                       <ShieldCheck className="w-3.5 h-3.5" />
-                      {resultAudit.executionMode === "recipe"
-                        ? "Receta local (0 IA)"
-                        : "Procesado localmente"}
+                      {resultAudit.executionMode === "clean"
+                        ? "Limpieza local (0 IA)"
+                        : resultAudit.executionMode === "recipe"
+                          ? "Receta local (0 IA)"
+                          : "Procesado localmente"}
                     </span>
                     <span>
                       Conciliación:{" "}
@@ -1373,7 +1424,11 @@ export default function ExcelReportBuilder() {
                     <div className="bg-[#121214] border border-[#232326] rounded-xl p-3">
                       <p className="text-[11px] text-zinc-500">Ejecución</p>
                       <p className="text-sm font-semibold text-emerald-400 mt-0.5">
-                        {resultAudit?.executionMode === "recipe" ? "Receta local (0 IA)" : "IA + Pyodide local"}
+                        {resultAudit?.executionMode === "clean"
+                          ? "Limpieza local (0 IA)"
+                          : resultAudit?.executionMode === "recipe"
+                            ? "Receta local (0 IA)"
+                            : "IA + Pyodide local"}
                       </p>
                     </div>
                     <div className="bg-[#121214] border border-[#232326] rounded-xl p-3">
@@ -1389,6 +1444,17 @@ export default function ExcelReportBuilder() {
                       </p>
                     </div>
                   </div>
+
+                  {resultAudit?.notes?.length > 0 && (
+                    <div className="bg-[#121214] border border-[#232326] rounded-xl p-3 space-y-1.5">
+                      <p className="font-semibold text-zinc-200">Acciones aplicadas</p>
+                      <ul className="space-y-1 text-[11px] text-zinc-300">
+                        {resultAudit.notes.map((n, idx) => (
+                          <li key={idx}>• {n}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
 
                   {resultAudit?.checksums?.length > 0 && (
                     <div className="bg-[#121214] border border-[#232326] rounded-xl p-3 space-y-2">
@@ -1453,53 +1519,54 @@ export default function ExcelReportBuilder() {
                         <span className="font-mono text-zinc-400 break-all">{resultAudit?.outputSha256 || "—"}</span>
                       </div>
                     </div>
-                    {(resultAudit?.filtersApplied?.length > 0 || resultAudit?.notes?.length > 0) && (
+                    {resultAudit?.filtersApplied?.length > 0 && (
                       <div className="pt-2 border-t border-[#232326] text-[11px] text-zinc-400 space-y-1">
-                        {resultAudit.filtersApplied?.length > 0 && (
-                          <p><strong className="text-zinc-300">Filtros aplicados:</strong> {resultAudit.filtersApplied.join(" | ")}</p>
-                        )}
-                        {resultAudit.notes?.length > 0 && (
-                          <p><strong className="text-zinc-300">Notas:</strong> {resultAudit.notes.join(" | ")}</p>
-                        )}
+                        <p><strong className="text-zinc-300">Filtros aplicados:</strong> {resultAudit.filtersApplied.join(" | ")}</p>
                       </div>
                     )}
                   </div>
 
-                  <div className="bg-[#121214] border border-[#232326] rounded-xl p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <p className="font-semibold text-zinc-200 flex items-center gap-1.5">
-                        <FileCode2 className="w-3.5 h-3.5 text-emerald-400" />
-                        Código Python exacto ejecutado (auditable y reproducible)
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const src = resultAudit?.code || code || "";
-                            navigator.clipboard?.writeText(src).then(() => {
-                              setCopiedAuditCode(true);
-                              setTimeout(() => setCopiedAuditCode(false), 1800);
-                            }).catch(() => {});
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-[11px] text-zinc-200"
-                        >
-                          {copiedAuditCode ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                          {copiedAuditCode ? "Copiado" : "Copiar"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={downloadAuditPython}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-[11px] text-zinc-200"
-                        >
-                          <Download className="w-3 h-3" />
-                          Descargar .py
-                        </button>
+                  {(resultAudit?.code || code) ? (
+                    <div className="bg-[#121214] border border-[#232326] rounded-xl p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <p className="font-semibold text-zinc-200 flex items-center gap-1.5">
+                          <FileCode2 className="w-3.5 h-3.5 text-emerald-400" />
+                          Código Python exacto ejecutado (auditable y reproducible)
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const src = resultAudit?.code || code || "";
+                              navigator.clipboard?.writeText(src).then(() => {
+                                setCopiedAuditCode(true);
+                                setTimeout(() => setCopiedAuditCode(false), 1800);
+                              }).catch(() => {});
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-[11px] text-zinc-200"
+                          >
+                            {copiedAuditCode ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                            {copiedAuditCode ? "Copiado" : "Copiar"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={downloadAuditPython}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1c1c20] border border-[#27272A] hover:bg-[#27272A] text-[11px] text-zinc-200"
+                          >
+                            <Download className="w-3 h-3" />
+                            Descargar .py
+                          </button>
+                        </div>
                       </div>
+                      <pre className="max-h-72 overflow-auto bg-[#141416] border border-[#232326] rounded-lg p-3 text-[11px] font-mono text-zinc-300 leading-relaxed">
+                        {resultAudit?.code || code}
+                      </pre>
                     </div>
-                    <pre className="max-h-72 overflow-auto bg-[#141416] border border-[#232326] rounded-lg p-3 text-[11px] font-mono text-zinc-300 leading-relaxed">
-                      {resultAudit?.code || code || "# Sin código registrado"}
-                    </pre>
-                  </div>
+                  ) : (
+                    <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3 text-[11px] text-emerald-300">
+                      Limpieza estructural 100% determinística ejecutada localmente en tu navegador (0 llamadas a IA, 0 bytes enviados fuera del equipo).
+                    </div>
+                  )}
                 </div>
               ) : resultTab === "charts" && resultCharts.length > 0 ? (
                 <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1598,25 +1665,46 @@ export default function ExcelReportBuilder() {
             </div>
           ) : plan && (step === "confirm" || step === "running") ? (
             <div className="flex-1 min-h-0 bg-[#141416] border border-[#232326] rounded-xl p-4 flex flex-col gap-4 overflow-y-auto no-scrollbar">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Plan propuesto
-                </h2>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {plan.isLocalClean ? "Plan de limpieza (sin IA)" : "Plan propuesto"}
+                  </h2>
+                  {plan.isLocalClean && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+                      <ShieldCheck className="w-3 h-3" />
+                      100% local · 0 llamadas IA
+                    </span>
+                  )}
+                </div>
                 <span className="text-xs text-zinc-400 font-mono">{plan.filename || "reporte.xlsx"}</span>
               </div>
 
               <p className="text-sm text-zinc-200">{plan.summary}</p>
               {effectiveFiles.some((f) => f.schema.sheets.some((s) => s.isSampled)) && (
                 <p className="text-xs text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-1.5">
-                  El plan se diseñó con una muestra parcial; el reporte procesará todas las filas completas.
+                  El plan se diseñó con una muestra parcial; el resultado procesará todas las filas completas.
                 </p>
               )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              {Array.isArray(plan.joins) && plan.joins.length > 0 && (
+                <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5 text-xs">
+                  <p className="font-semibold text-zinc-300">
+                    {plan.isLocalClean ? "Qué hizo / Qué aplicará la limpieza" : "Cruces y limpieza"}
+                  </p>
+                  <ul className="space-y-1 text-zinc-400">
+                    {plan.joins.map((item, idx) => (
+                      <li key={idx} className="leading-relaxed">• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className={`grid grid-cols-1 ${plan.isLocalClean ? "" : "md:grid-cols-2"} gap-3 text-xs`}>
                 <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5">
                   <p className="font-semibold text-zinc-300 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-emerald-400" /> Hojas
+                    <Layers className="w-3.5 h-3.5 text-emerald-400" /> Hojas de salida
                   </p>
                   {(plan.sheets || []).map((s, idx) => (
                     <div key={idx} className="text-zinc-400">
@@ -1624,19 +1712,21 @@ export default function ExcelReportBuilder() {
                     </div>
                   ))}
                 </div>
-                <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5">
-                  <p className="font-semibold text-zinc-300 flex items-center gap-1.5">
-                    <BarChart3 className="w-3.5 h-3.5 text-emerald-400" /> Gráficas
-                  </p>
-                  {(plan.charts || []).map((c, idx) => (
-                    <div key={idx} className="text-zinc-400">
-                      <span className="text-zinc-200 font-medium">{c.type}:</span> {c.title} · {c.sheet}
-                    </div>
-                  ))}
-                </div>
+                {!plan.isLocalClean && (
+                  <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5">
+                    <p className="font-semibold text-zinc-300 flex items-center gap-1.5">
+                      <BarChart3 className="w-3.5 h-3.5 text-emerald-400" /> Gráficas
+                    </p>
+                    {(plan.charts || []).map((c, idx) => (
+                      <div key={idx} className="text-zinc-400">
+                        <span className="text-zinc-200 font-medium">{c.type}:</span> {c.title} · {c.sheet}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              {files.length > 1 && Array.isArray(plan.mappings) && plan.mappings.length > 0 && (
+              {!plan.isLocalClean && files.length > 1 && Array.isArray(plan.mappings) && plan.mappings.length > 0 && (
                 <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-2 text-xs">
                   <p className="font-semibold text-zinc-300">Mapeo de columnas entre archivos</p>
                   {plan.mappings.map((m, idx) => (
@@ -1659,101 +1749,103 @@ export default function ExcelReportBuilder() {
                 </div>
               )}
 
-              <details className="bg-[#121214] border border-[#232326] rounded-lg p-3 text-xs">
-                <summary className="cursor-pointer font-semibold text-zinc-300">
-                  Opciones avanzadas: pivote, comparativo y filtros
-                </summary>
-                <div className="mt-3 space-y-3">
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                    <input
-                      placeholder="Pivote: filas"
-                      value={pivotCfg.rows}
-                      onChange={(e) => setPivotCfg({ ...pivotCfg, rows: e.target.value })}
-                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
-                    />
-                    <input
-                      placeholder="Columnas"
-                      value={pivotCfg.cols}
-                      onChange={(e) => setPivotCfg({ ...pivotCfg, cols: e.target.value })}
-                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
-                    />
-                    <input
-                      placeholder="Métrica"
-                      value={pivotCfg.metric}
-                      onChange={(e) => setPivotCfg({ ...pivotCfg, metric: e.target.value })}
-                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
-                    />
-                    <select
-                      value={pivotCfg.agg}
-                      onChange={(e) => setPivotCfg({ ...pivotCfg, agg: e.target.value })}
-                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
-                    >
-                      <option value="sum">Suma</option>
-                      <option value="mean">Promedio</option>
-                      <option value="count">Conteo</option>
-                      <option value="median">Mediana</option>
-                      <option value="pct_total">% del total</option>
-                    </select>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      placeholder="Comparativo: col. periodo/fecha"
-                      value={periodCfg.periodCol}
-                      onChange={(e) => setPeriodCfg({ ...periodCfg, periodCol: e.target.value })}
-                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
-                    />
-                    <input
-                      placeholder="Métrica a comparar"
-                      value={periodCfg.metricCol}
-                      onChange={(e) => setPeriodCfg({ ...periodCfg, metricCol: e.target.value })}
-                      className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-zinc-400">Filtros guardados</span>
-                      <button
-                        type="button"
-                        onClick={() => setFilters([...filters, { col: "", val: "" }])}
-                        className="text-emerald-400 hover:underline"
+              {!plan.isLocalClean && (
+                <details className="bg-[#121214] border border-[#232326] rounded-lg p-3 text-xs">
+                  <summary className="cursor-pointer font-semibold text-zinc-300">
+                    Opciones avanzadas: pivote, comparativo y filtros
+                  </summary>
+                  <div className="mt-3 space-y-3">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                      <input
+                        placeholder="Pivote: filas"
+                        value={pivotCfg.rows}
+                        onChange={(e) => setPivotCfg({ ...pivotCfg, rows: e.target.value })}
+                        className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
+                      />
+                      <input
+                        placeholder="Columnas"
+                        value={pivotCfg.cols}
+                        onChange={(e) => setPivotCfg({ ...pivotCfg, cols: e.target.value })}
+                        className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
+                      />
+                      <input
+                        placeholder="Métrica"
+                        value={pivotCfg.metric}
+                        onChange={(e) => setPivotCfg({ ...pivotCfg, metric: e.target.value })}
+                        className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
+                      />
+                      <select
+                        value={pivotCfg.agg}
+                        onChange={(e) => setPivotCfg({ ...pivotCfg, agg: e.target.value })}
+                        className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
                       >
-                        + Agregar filtro
-                      </button>
+                        <option value="sum">Suma</option>
+                        <option value="mean">Promedio</option>
+                        <option value="count">Conteo</option>
+                        <option value="median">Mediana</option>
+                        <option value="pct_total">% del total</option>
+                      </select>
                     </div>
-                    {filters.map((flt, i) => (
-                      <div key={i} className="flex gap-2">
-                        <input
-                          placeholder="Columna"
-                          value={flt.col}
-                          onChange={(e) => {
-                            const next = [...filters];
-                            next[i] = { ...next[i], col: e.target.value };
-                            setFilters(next);
-                          }}
-                          className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200 flex-1"
-                        />
-                        <input
-                          placeholder="Valor"
-                          value={flt.val}
-                          onChange={(e) => {
-                            const next = [...filters];
-                            next[i] = { ...next[i], val: e.target.value };
-                            setFilters(next);
-                          }}
-                          className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200 flex-1"
-                        />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        placeholder="Comparativo: col. periodo/fecha"
+                        value={periodCfg.periodCol}
+                        onChange={(e) => setPeriodCfg({ ...periodCfg, periodCol: e.target.value })}
+                        className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
+                      />
+                      <input
+                        placeholder="Métrica a comparar"
+                        value={periodCfg.metricCol}
+                        onChange={(e) => setPeriodCfg({ ...periodCfg, metricCol: e.target.value })}
+                        className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-zinc-400">Filtros guardados</span>
                         <button
                           type="button"
-                          onClick={() => setFilters(filters.filter((_, idx) => idx !== i))}
-                          className="text-zinc-500 hover:text-red-400 px-1"
+                          onClick={() => setFilters([...filters, { col: "", val: "" }])}
+                          className="text-emerald-400 hover:underline"
                         >
-                          ×
+                          + Agregar filtro
                         </button>
                       </div>
-                    ))}
+                      {filters.map((flt, i) => (
+                        <div key={i} className="flex gap-2">
+                          <input
+                            placeholder="Columna"
+                            value={flt.col}
+                            onChange={(e) => {
+                              const next = [...filters];
+                              next[i] = { ...next[i], col: e.target.value };
+                              setFilters(next);
+                            }}
+                            className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200 flex-1"
+                          />
+                          <input
+                            placeholder="Valor"
+                            value={flt.val}
+                            onChange={(e) => {
+                              const next = [...filters];
+                              next[i] = { ...next[i], val: e.target.value };
+                              setFilters(next);
+                            }}
+                            className="bg-[#141416] border border-[#27272A] rounded px-2 py-1 text-zinc-200 flex-1"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setFilters(filters.filter((_, idx) => idx !== i))}
+                            className="text-zinc-500 hover:text-red-400 px-1"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              </details>
+                </details>
+              )}
 
               {step === "running" && (
                 <p className="text-xs text-emerald-400 animate-pulse">{statusMsg}</p>
@@ -1768,15 +1860,17 @@ export default function ExcelReportBuilder() {
                 >
                   Regresar
                 </button>
-                <button
-                  type="button"
-                  disabled={step === "running"}
-                  onClick={requestPlan}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#27272A] hover:bg-zinc-700 disabled:opacity-40 text-xs font-medium"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Regenerar plan
-                </button>
+                {!plan.isLocalClean && (
+                  <button
+                    type="button"
+                    disabled={step === "running"}
+                    onClick={requestPlan}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#27272A] hover:bg-zinc-700 disabled:opacity-40 text-xs font-medium"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Regenerar plan
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={step === "running"}
@@ -1784,7 +1878,11 @@ export default function ExcelReportBuilder() {
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-medium"
                 >
                   <Play className="w-3.5 h-3.5" />
-                  {step === "running" ? "Generando..." : "Continuar"}
+                  {step === "running"
+                    ? "Generando..."
+                    : plan.isLocalClean
+                      ? "Generar Excel limpio"
+                      : "Continuar"}
                 </button>
               </div>
             </div>
@@ -1903,6 +2001,15 @@ export default function ExcelReportBuilder() {
                       : previewMode === "clean"
                         ? "Descargar limpia"
                         : "Descargar original"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={proceedLocalCleanPlan}
+                    title="Revisa el plan exacto de lo que limpió el sistema y genera el archivo final con Auditoría SHA-256 sin usar IA"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors"
+                  >
+                    Siguiente (sin IA)
+                    <ArrowRight className="w-3 h-3" />
                   </button>
                 </div>
               </div>
