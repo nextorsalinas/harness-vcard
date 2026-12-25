@@ -55,6 +55,7 @@ import {
   exportCleanWorkbookXlsx,
   buildLocalCleanPlan,
 } from "../utils/excelNormalizer";
+import { createDemoWorkbookBytes } from "../utils/demoWorkbook";
 
 const CHART_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"];
 
@@ -254,7 +255,7 @@ function toWinAnsi(str) {
     .replace(/[^\x20-\x7E\xA0-\xFF]/g, "");
 }
 
-export default function ExcelReportBuilder() {
+export default function ExcelReportBuilder({ autoLoadDemo = false, demoTrigger = 0 } = {}) {
   const [files, setFiles] = useState([]);
   const [selectedFile, setSelectedFile] = useState(null);
   const [selectedSheetIdx, setSelectedSheetIdx] = useState(0);
@@ -273,6 +274,7 @@ export default function ExcelReportBuilder() {
   const [exportFormat, setExportFormat] = useState("xlsx");
   const [previewMode, setPreviewMode] = useState("clean"); // clean | raw
   const [exportingClean, setExportingClean] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
   const [zeroDataMode, setZeroDataMode] = useState(true);
   const [includeAuditSheet, setIncludeAuditSheet] = useState(true);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
@@ -282,17 +284,83 @@ export default function ExcelReportBuilder() {
   const [recipeFileMapping, setRecipeFileMapping] = useState({});
   const [anonymizePii, setAnonymizePii] = useState(false);
   const [autoClean, setAutoClean] = useState(true);
+  const [cleanOpts, setCleanOpts] = useState({
+    excludeOutliers: true,
+    excludeCancelled: true,
+    dedupeIdentical: false,
+    recalculateManualOverrides: false,
+  });
   const [pivotCfg, setPivotCfg] = useState({ rows: "", cols: "", metric: "", agg: "sum" });
   const [periodCfg, setPeriodCfg] = useState({ periodCol: "", metricCol: "" });
   const [filters, setFilters] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("arnes_excel_filters") || "[]"); } catch { return []; }
+    try {
+      return JSON.parse(
+        localStorage.getItem("arqueo_excel_filters") ||
+          localStorage.getItem("arnes_excel_filters") ||
+          "[]"
+      );
+    } catch {
+      return [];
+    }
   });
   const inputRef = useRef(null);
+  const demoAutoLoadedRef = useRef(false);
 
   useEffect(() => {
-    localStorage.setItem("arnes_excel_filters", JSON.stringify(filters));
+    localStorage.setItem("arqueo_excel_filters", JSON.stringify(filters));
   }, [filters]);
   const planInputRef = useRef(null);
+
+  const loadDemoFile = async () => {
+    if (loadingDemo) return;
+    setLoadingDemo(true);
+    setErrorMsg("");
+    try {
+      const demo = await createDemoWorkbookBytes();
+      const rawSchema = extractFileSchema(demo.name, demo.bytes);
+      const entry = {
+        name: demo.name,
+        size: demo.bytes.length,
+        rawBytes: demo.bytes,
+        rawSchema,
+        anonBytes: null,
+        anonSchema: null,
+        maskedCols: [],
+        sampleLimit: 2000,
+        sheetOverrides: {},
+      };
+      setFiles((prev) => {
+        const map = new Map(prev.map((p) => [p.name, p]));
+        map.set(entry.name, entry);
+        return Array.from(map.values());
+      });
+      setSelectedFile(entry.name);
+      setSelectedSheetIdx(0);
+      setPreviewMode("clean");
+      setPlan(null);
+      setResultFile(null);
+      setResultCharts([]);
+      setResultAudit(null);
+      setStep("input");
+    } catch (err) {
+      setErrorMsg(err?.message || "No se pudo generar el archivo Excel de ejemplo.");
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+
+  useEffect(() => {
+    if (autoLoadDemo && !demoAutoLoadedRef.current) {
+      demoAutoLoadedRef.current = true;
+      loadDemoFile();
+    }
+  }, [autoLoadDemo]);
+
+  useEffect(() => {
+    if (demoTrigger > 0) {
+      loadDemoFile();
+    }
+  }, [demoTrigger]);
 
   const handleFilesSelected = async (fileList) => {
     const added = [];
@@ -489,9 +557,21 @@ export default function ExcelReportBuilder() {
     };
   };
 
+  const buildPlanWithOpts = (targetFile, opts) =>
+    buildLocalCleanPlan(targetFile, {
+      includeAuditSheet,
+      includeCharts: true,
+      recalculateManualOverrides: Boolean(opts.recalculateManualOverrides),
+      chartOptions: {
+        excludeOutliers: Boolean(opts.excludeOutliers),
+        excludeCancelled: Boolean(opts.excludeCancelled),
+        dedupeIdentical: Boolean(opts.dedupeIdentical),
+      },
+    });
+
   const proceedLocalCleanPlan = () => {
     if (!activeFile) return;
-    const localPlan = buildLocalCleanPlan(activeFile, { includeAuditSheet, includeCharts: true });
+    const localPlan = buildPlanWithOpts(activeFile, cleanOpts);
     if (!localPlan) return;
     setErrorMsg("");
     setResultFile(null);
@@ -499,6 +579,16 @@ export default function ExcelReportBuilder() {
     setResultAudit(null);
     setPlan(localPlan);
     setStep("confirm");
+  };
+
+  const updateCleanOpt = (patch) => {
+    const next = { ...cleanOpts, ...patch };
+    setCleanOpts(next);
+    if (plan?.isLocalClean && activeFile) {
+      const target = effectiveFiles.find((f) => f.name === plan.sourceFileName) || activeFile;
+      const updated = buildPlanWithOpts(target, next);
+      if (updated) setPlan(updated);
+    }
   };
 
   const approveAndRun = async () => {
@@ -527,6 +617,12 @@ export default function ExcelReportBuilder() {
             includeAuditSheet,
             includeCharts: true,
             isAnonymized: Boolean(target.isAnonymized),
+            recalculateManualOverrides: Boolean(cleanOpts.recalculateManualOverrides),
+            chartOptions: {
+              excludeOutliers: Boolean(cleanOpts.excludeOutliers),
+              excludeCancelled: Boolean(cleanOpts.excludeCancelled),
+              dedupeIdentical: Boolean(cleanOpts.dedupeIdentical),
+            },
           }
         );
         const previewSchema = extractFileSchema(clean.filename, clean.bytes);
@@ -997,7 +1093,10 @@ export default function ExcelReportBuilder() {
           <div className="w-9 h-9 rounded-xl bg-[#1c1c20] border border-[#27272A] flex items-center justify-center text-emerald-400">
             <FileSpreadsheet className="w-4 h-4" />
           </div>
-          <h1 className="text-lg font-semibold tracking-tight">Build Report</h1>
+          <h1 className="text-lg font-semibold tracking-tight">Arqueo</h1>
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#1c1c20] border border-[#27272A] text-zinc-400">
+            v4.3
+          </span>
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
               zeroDataMode
@@ -1532,13 +1631,84 @@ export default function ExcelReportBuilder() {
                                 <td className="py-1.5">
                                   <span
                                     className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                                      cs.matched
+                                      cs.matched && !cs.hasCriticalFindings
                                         ? "bg-emerald-500/15 text-emerald-400"
                                         : "bg-amber-500/15 text-amber-300"
                                     }`}
                                   >
-                                    {cs.matched ? "CUADRA" : "DIFERENCIA"}
+                                    {cs.statusLabel || (cs.matched ? "CUADRA" : "DIFERENCIA")}
                                   </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      {resultAudit.reconciliationDisclaimer && (
+                        <p className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+                          {resultAudit.reconciliationDisclaimer}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {resultAudit?.findings?.quarantinedRows?.length > 0 && (
+                    <div className="bg-[#121214] border border-amber-500/40 rounded-xl p-3 space-y-2">
+                      <p className="font-semibold text-amber-300">
+                        Filas con datos inválidos ({resultAudit.findings.quarantinedRows.length}) — sin calcular, marcadas para revisión
+                      </p>
+                      <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                        <table className="w-full text-left text-[11px] border-collapse">
+                          <thead className="text-zinc-400 border-b border-[#232326]">
+                            <tr>
+                              <th className="py-1.5 pr-3">Fila</th>
+                              <th className="py-1.5 pr-3">ID</th>
+                              <th className="py-1.5 pr-3">Dato(s) inválido(s)</th>
+                              <th className="py-1.5 pr-3">Sin calcular</th>
+                              <th className="py-1.5">Motivo</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#232326]">
+                            {resultAudit.findings.quarantinedRows.map((q, i) => (
+                              <tr key={`${q.sheet}-${q.excelRow}-${i}`}>
+                                <td className="py-1.5 pr-3 font-mono text-zinc-400">{q.excelRow}</td>
+                                <td className="py-1.5 pr-3 font-mono text-zinc-200">{q.id || "—"}</td>
+                                <td className="py-1.5 pr-3 font-mono text-amber-300">{q.invalidFields}</td>
+                                <td className="py-1.5 pr-3 text-zinc-300">{(q.skippedCols || []).join(", ") || "—"}</td>
+                                <td className="py-1.5 text-zinc-400">{q.detail}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {resultAudit?.findings?.duplicateIds?.length > 0 && (
+                    <div className="bg-[#121214] border border-amber-500/30 rounded-xl p-3 space-y-2">
+                      <p className="font-semibold text-amber-300">
+                        IDs repetidos ({resultAudit.findings.duplicateIds.length}) — marcados sin borrar automáticamente
+                      </p>
+                      <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                        <table className="w-full text-left text-[11px] border-collapse">
+                          <thead className="text-zinc-400 border-b border-[#232326]">
+                            <tr>
+                              <th className="py-1.5 pr-3">Columna</th>
+                              <th className="py-1.5 pr-3">ID repetido</th>
+                              <th className="py-1.5 pr-3">Repeticiones</th>
+                              <th className="py-1.5 pr-3">Filas origen</th>
+                              <th className="py-1.5">Consistencia</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#232326]">
+                            {resultAudit.findings.duplicateIds.map((d, i) => (
+                              <tr key={`${d.sheet}-${d.id}-${i}`}>
+                                <td className="py-1.5 pr-3 text-zinc-400">{d.col}</td>
+                                <td className="py-1.5 pr-3 font-mono text-zinc-200">{d.id}</td>
+                                <td className="py-1.5 pr-3 font-mono text-amber-300">{d.count}</td>
+                                <td className="py-1.5 pr-3 font-mono text-zinc-400">{(d.excelRows || []).join(", ")}</td>
+                                <td className="py-1.5 text-zinc-300">
+                                  {d.hasDifferences ? "Difieren entre sí" : "Filas idénticas"}
                                 </td>
                               </tr>
                             ))}
@@ -1547,6 +1717,88 @@ export default function ExcelReportBuilder() {
                       </div>
                     </div>
                   )}
+
+                  {resultAudit?.findings?.catalogNormalizations?.length > 0 && (
+                    <div className="bg-[#121214] border border-[#232326] rounded-xl p-3 space-y-2">
+                      <p className="font-semibold text-zinc-200">
+                        Normalización de nombres y catálogos ({resultAudit.findings.catalogNormalizations.length} reglas)
+                      </p>
+                      <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                        <table className="w-full text-left text-[11px] border-collapse">
+                          <thead className="text-zinc-400 border-b border-[#232326]">
+                            <tr>
+                              <th className="py-1.5 pr-3">Columna</th>
+                              <th className="py-1.5 pr-3">Original</th>
+                              <th className="py-1.5 pr-3">Normalizado</th>
+                              <th className="py-1.5 pr-3">Filas</th>
+                              <th className="py-1.5">Criterio</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#232326]">
+                            {resultAudit.findings.catalogNormalizations.map((n, i) => (
+                              <tr key={`${n.col}-${n.from}-${i}`}>
+                                <td className="py-1.5 pr-3 text-zinc-400">{n.col}</td>
+                                <td className="py-1.5 pr-3 font-mono text-zinc-400">{n.from}</td>
+                                <td className="py-1.5 pr-3 font-medium text-emerald-400">{n.to}</td>
+                                <td className="py-1.5 pr-3 font-mono text-zinc-300">{n.count}</td>
+                                <td className="py-1.5 text-zinc-400">{n.reason}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {((resultAudit?.findings?.dubiousValues?.length || 0) +
+                    (resultAudit?.findings?.hardcodedOverrides?.length || 0) +
+                    (resultAudit?.findings?.catalogMismatches?.length || 0) +
+                    (resultAudit?.findings?.formulaErrors?.length || 0)) > 0 && (() => {
+                    const combined = [
+                      ...(resultAudit.findings.dubiousValues || []),
+                      ...(resultAudit.findings.hardcodedOverrides || []),
+                      ...(resultAudit.findings.catalogMismatches || []),
+                      ...(resultAudit.findings.formulaErrors || []).map((e) => ({
+                        sheet: e.sheet,
+                        excelRow: e.excelRow,
+                        id: "—",
+                        col: e.col,
+                        value: e.error,
+                        detail: `Error al evaluar ${e.formula}`,
+                      })),
+                    ];
+                    return (
+                      <div className="bg-[#121214] border border-amber-500/30 rounded-xl p-3 space-y-2">
+                        <p className="font-semibold text-amber-300">
+                          Valores dudosos, faltantes y excepciones ({combined.length}) — conservados para revisión
+                        </p>
+                        <div className="overflow-x-auto max-h-64 overflow-y-auto">
+                          <table className="w-full text-left text-[11px] border-collapse">
+                            <thead className="text-zinc-400 border-b border-[#232326]">
+                              <tr>
+                                <th className="py-1.5 pr-3">Fila</th>
+                                <th className="py-1.5 pr-3">ID</th>
+                                <th className="py-1.5 pr-3">Columna</th>
+                                <th className="py-1.5 pr-3">Valor</th>
+                                <th className="py-1.5">Observación</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#232326]">
+                              {combined.slice(0, 100).map((item, i) => (
+                                <tr key={i}>
+                                  <td className="py-1.5 pr-3 font-mono text-zinc-400">{item.excelRow}</td>
+                                  <td className="py-1.5 pr-3 font-mono text-zinc-300">{item.id || "—"}</td>
+                                  <td className="py-1.5 pr-3 text-zinc-300">{item.col}</td>
+                                  <td className="py-1.5 pr-3 font-mono text-amber-300">{String(item.value ?? "")}</td>
+                                  <td className="py-1.5 text-zinc-400">{item.detail}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <div className="bg-[#121214] border border-[#232326] rounded-xl p-3 space-y-2">
                     <div className="flex items-center justify-between flex-wrap gap-2">
@@ -1621,7 +1873,60 @@ export default function ExcelReportBuilder() {
                   )}
                 </div>
               ) : resultTab === "charts" && resultCharts.length > 0 ? (
-                <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar flex flex-col gap-3">
+                  {resultAudit?.chartScopeSummary && (() => {
+                    const cs = resultAudit.chartScopeSummary;
+                    const list = Array.isArray(cs.bySheet) && cs.bySheet.length > 0 ? cs.bySheet : [cs];
+                    const multi = list.length > 1;
+                    const visible = list.filter(
+                      (item) =>
+                        multi ||
+                        (item.excludedOutliers?.count || 0) > 0 ||
+                        (item.excludedCancelled?.count || 0) > 0 ||
+                        (item.excludedIdenticalDups?.count || 0) > 0 ||
+                        (item.uncalculatedInvalid?.count || 0) > 0
+                    );
+                    if (visible.length === 0) return null;
+                    return (
+                      <div className="flex flex-col gap-2 shrink-0">
+                        {visible.map((item, sIdx) => {
+                          const fmt = (v) =>
+                            item.isCurrency
+                              ? `$${Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                              : Number(v || 0).toLocaleString("en-US");
+                          return (
+                            <div key={sIdx} className="bg-[#121214] border border-[#232326] rounded-xl p-3 flex flex-wrap items-center gap-2.5 text-[11px]">
+                              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-medium">
+                                {multi && item.sheetName ? `${item.sheetName} · ` : ""}
+                                {item.metricCol} ({item.includedRows} filas activas): {fmt(item.includedTotal)}
+                              </span>
+                              {(item.excludedCancelled?.count || 0) > 0 && (
+                                <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300">
+                                  Cancelados aparte ({item.excludedCancelled.count}): {fmt(item.excludedCancelled.total)}
+                                </span>
+                              )}
+                              {(item.excludedOutliers?.count || 0) > 0 && (
+                                <span className="px-2.5 py-1 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300">
+                                  Atípicos excluidos ({item.excludedOutliers.count}{item.excludedOutliers.ids?.length ? `: ${item.excludedOutliers.ids.join(", ")}` : ""}): {fmt(item.excludedOutliers.total)}
+                                </span>
+                              )}
+                              {(item.excludedIdenticalDups?.count || 0) > 0 && (
+                                <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300">
+                                  Duplicados idénticos omitidos ({item.excludedIdenticalDups.count}): {fmt(item.excludedIdenticalDups.total)}
+                                </span>
+                              )}
+                              {(item.uncalculatedInvalid?.count || 0) > 0 && (
+                                <span className="px-2.5 py-1 rounded-lg bg-[#1c1c20] border border-[#27272A] text-zinc-400">
+                                  Filas inválidas sin importe: {item.uncalculatedInvalid.count}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {resultCharts.map((ch, idx) => {
                     const valKind = detectChartValueKind(ch);
                     const seriesLabel = ch.metricCol || (valKind === "currency" ? "Monto" : "Valor");
@@ -1683,6 +1988,7 @@ export default function ExcelReportBuilder() {
                       </div>
                     );
                   })}
+                  </div>
                 </div>
               ) : (() => {
                 const rSheet = resultFile.schema?.sheets?.[resultSheetIdx] || resultFile.schema?.sheets?.[0];
@@ -1760,11 +2066,114 @@ export default function ExcelReportBuilder() {
               </div>
 
               <p className="text-sm text-zinc-200">{plan.summary}</p>
+              {plan.blockingIssues?.length > 0 && (
+                <div className="bg-red-500/10 border border-red-500/40 rounded-lg px-3 py-2.5 text-xs text-red-300 space-y-1">
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    Exportación bloqueada para evitar pérdida de datos
+                  </p>
+                  {plan.blockingIssues.map((msg, idx) => (
+                    <p key={idx} className="text-[11px]">• {msg}</p>
+                  ))}
+                </div>
+              )}
               {effectiveFiles.some((f) => f.schema.sheets.some((s) => s.isSampled)) && (
                 <p className="text-xs text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-1.5">
                   El plan se diseñó con una muestra parcial; el resultado procesará todas las filas completas.
                 </p>
               )}
+
+              {plan.isLocalClean && (() => {
+                const cs = plan.chartScopeSummary;
+                const ov = plan.overrideSummary;
+                const hasOut = (cs?.excludedOutliers?.availableCount || 0) > 0;
+                const hasCan = (cs?.excludedCancelled?.availableCount || 0) > 0;
+                const hasDup = (cs?.excludedIdenticalDups?.availableCount || 0) > 0;
+                const hasOv = (ov?.count || 0) > 0;
+                if (!hasOut && !hasCan && !hasDup && !hasOv) return null;
+                const fmtMoney = (v) =>
+                  `$${Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                return (
+                  <div className="bg-[#121214] border border-emerald-500/30 rounded-lg p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <p className="font-semibold text-emerald-300">
+                        Criterios de cálculo y gráficas (ajustables antes de exportar)
+                      </p>
+                      {cs && (
+                        <span className="text-[11px] font-mono text-zinc-300">
+                          {cs.isMultiSheet && Array.isArray(cs.bySheet)
+                            ? cs.bySheet
+                                .map((b) => `${b.sheetName}: ${b.metricCol} ${fmtMoney(b.includedTotal)} (${b.includedRows})`)
+                                .join(" · ")
+                            : `Base en gráficas: ${cs.includedRows} filas · ${fmtMoney(cs.includedTotal)}`}
+                        </span>
+                      )}
+                    </div>
+                    <div className="space-y-1.5 text-[11px] text-zinc-300">
+                      {hasOut && (
+                        <label className="flex items-center gap-2 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={cleanOpts.excludeOutliers}
+                            onChange={(e) => updateCleanOpt({ excludeOutliers: e.target.checked })}
+                            className="rounded border-[#27272A] bg-[#141416] accent-emerald-500"
+                          />
+                          <span>
+                            Excluir atípicos extremos de gráficas hasta revisión (
+                            {cs.excludedOutliers.availableCount} fila:{" "}
+                            {cs.excludedOutliers.ids?.join(", ") || "atípico"} ·{" "}
+                            <strong className="text-red-300">{fmtMoney(cs.excludedOutliers.availableTotal)}</strong>)
+                          </span>
+                        </label>
+                      )}
+                      {hasCan && (
+                        <label className="flex items-center gap-2 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={cleanOpts.excludeCancelled}
+                            onChange={(e) => updateCleanOpt({ excludeCancelled: e.target.checked })}
+                            className="rounded border-[#27272A] bg-[#141416] accent-emerald-500"
+                          />
+                          <span>
+                            Excluir pedidos cancelados de gráficas y mostrarlos aparte (
+                            {cs.excludedCancelled.availableCount} filas ·{" "}
+                            <strong className="text-amber-300">{fmtMoney(cs.excludedCancelled.availableTotal)}</strong>)
+                          </span>
+                        </label>
+                      )}
+                      {hasOv && (
+                        <label className="flex items-center gap-2 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={cleanOpts.recalculateManualOverrides}
+                            onChange={(e) => updateCleanOpt({ recalculateManualOverrides: e.target.checked })}
+                            className="rounded border-[#27272A] bg-[#141416] accent-emerald-500"
+                          />
+                          <span>
+                            Recalcular valores escritos a mano con la fórmula de la columna ({ov.count} celdas · dif{" "}
+                            <strong className="text-amber-300">{fmtMoney(ov.totalDiff)}</strong> en Subtotal; sin marcar se conservan)
+                          </span>
+                        </label>
+                      )}
+                      {hasDup && (
+                        <label className="flex items-center gap-2 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={cleanOpts.dedupeIdentical}
+                            onChange={(e) => updateCleanOpt({ dedupeIdentical: e.target.checked })}
+                            className="rounded border-[#27272A] bg-[#141416] accent-emerald-500"
+                          />
+                          <span>
+                            Contar duplicados idénticos una sola vez en gráficas (
+                            {cs.excludedIdenticalDups.availableIds?.join(", ") || `${cs.excludedIdenticalDups.availableCount} fila(s)`}{" "}
+                            · {fmtMoney(cs.excludedIdenticalDups.availableTotal)} activos)
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {Array.isArray(plan.joins) && plan.joins.length > 0 && (
                 <div className="bg-[#121214] border border-[#232326] rounded-lg p-3 space-y-1.5 text-xs">
@@ -1956,7 +2365,7 @@ export default function ExcelReportBuilder() {
                 )}
                 <button
                   type="button"
-                  disabled={step === "running"}
+                  disabled={step === "running" || (plan.isLocalClean && (plan.blockingIssues?.length || 0) > 0)}
                   onClick={approveAndRun}
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-medium"
                 >
@@ -1969,7 +2378,7 @@ export default function ExcelReportBuilder() {
                 </button>
               </div>
             </div>
-          ) : activeFile && activeSheet && (
+          ) : activeFile && activeSheet ? (
             <div className="flex-1 min-h-0 bg-[#141416] border border-[#232326] rounded-xl p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
                 <div className="flex items-center gap-2.5 flex-wrap">
@@ -2013,9 +2422,14 @@ export default function ExcelReportBuilder() {
                       Errores Excel: <strong>{activeSheet.excelErrors}</strong>
                     </span>
                   )}
-                  {activeSheet.uncachedFormulas > 0 && (
-                    <span className="text-amber-400" title="Fórmulas guardadas sin valor calculado en caché">
-                      Fórmulas sin caché: <strong>{activeSheet.uncachedFormulas}</strong>
+                  {activeSheet.formulasEvaluated > 0 && (
+                    <span className="text-emerald-400" title="Fórmulas sin caché calculadas localmente en el navegador">
+                      Fórmulas calculadas: <strong>{activeSheet.formulasEvaluated}</strong>
+                    </span>
+                  )}
+                  {activeSheet.unresolvedFormulas > 0 && (
+                    <span className="text-red-400" title="Fórmulas que no pudieron calcularse localmente">
+                      Fórmulas sin resolver: <strong>{activeSheet.unresolvedFormulas}</strong>
                     </span>
                   )}
                   {activeSheet.merges > 0 && (
@@ -2047,7 +2461,18 @@ export default function ExcelReportBuilder() {
                           const clean = await exportCleanWorkbookXlsx(
                             activeFile.name,
                             activeFile.bytes,
-                            activeFile.sheetOverrides || {}
+                            activeFile.sheetOverrides || {},
+                            {
+                              includeAuditSheet,
+                              includeCharts: true,
+                              isAnonymized: Boolean(activeFile.isAnonymized),
+                              recalculateManualOverrides: Boolean(cleanOpts.recalculateManualOverrides),
+                              chartOptions: {
+                                excludeOutliers: Boolean(cleanOpts.excludeOutliers),
+                                excludeCancelled: Boolean(cleanOpts.excludeCancelled),
+                                dedupeIdentical: Boolean(cleanOpts.dedupeIdentical),
+                              },
+                            }
                           );
                           blob = clean.blob;
                           outName = clean.filename;
@@ -2101,11 +2526,17 @@ export default function ExcelReportBuilder() {
               {activeSheet.normMeta && (() => {
                 const nm = activeSheet.normMeta;
                 const rec = nm.reconciliation;
-                const recTooltip = rec?.columns?.length
-                  ? rec.columns
-                      .map((c) => `${c.col}: suma limpia ${c.actual.toLocaleString()} vs original ${c.expected.toLocaleString()}${c.ok ? " (OK)" : ` (dif ${c.diff})`}`)
-                      .join("\n")
-                  : "";
+                const af = nm.auditFindings || {};
+                const recTooltipParts = rec?.columns?.length
+                  ? rec.columns.map(
+                      (c) =>
+                        `${c.col}: suma limpia ${c.actual.toLocaleString()} vs referencia ${c.expected.toLocaleString()}${
+                          c.ok ? " (OK)" : ` (dif ${c.diff})`
+                        }`
+                    )
+                  : [];
+                if (rec?.doubleCountNote) recTooltipParts.push(rec.doubleCountNote);
+                const recTooltip = recTooltipParts.join("\n");
                 return (
                   <div className="flex items-center justify-between gap-2 flex-wrap bg-[#121214] border border-[#232326] rounded-lg px-3 py-1.5 text-[11px] text-zinc-400 shrink-0">
                     <div className="flex items-center gap-2.5 flex-wrap">
@@ -2151,6 +2582,11 @@ export default function ExcelReportBuilder() {
                           {nm.mergesResolved} combinadas resueltas
                         </span>
                       )}
+                      {nm.repeatedHeadersExcluded > 0 && (
+                        <span className="px-2 py-0.5 rounded bg-[#1c1c20] border border-[#27272A] text-zinc-300">
+                          {nm.repeatedHeadersExcluded} encabezado(s) repetido(s) quitado(s)
+                        </span>
+                      )}
                       {nm.footnotes?.length > 0 && (
                         <span
                           className="px-2 py-0.5 rounded bg-[#1c1c20] border border-[#27272A] text-zinc-300"
@@ -2177,24 +2613,42 @@ export default function ExcelReportBuilder() {
                           Excluir totales ({nm.detectedTotals.length})
                         </label>
                       )}
+                      {(af.duplicateIds?.length || 0) > 0 && (
+                        <span
+                          className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300"
+                          title="Conservados sin borrar; el detalle aparece en Auditoría"
+                        >
+                          {af.duplicateIds.length} ID(s) repetido(s)
+                        </span>
+                      )}
+                      {(af.dubiousValues?.length || 0) > 0 && (
+                        <span
+                          className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300"
+                          title="Valores dudosos o faltantes marcados en Auditoría sin borrar filas"
+                        >
+                          {af.dubiousValues.length} dudoso(s)
+                        </span>
+                      )}
                     </div>
 
                     {rec?.checked && (
                       <span
-                        title={recTooltip}
+                        title={rec.disclaimer ? `${recTooltip}\n\n${rec.disclaimer}` : recTooltip}
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium border ${
-                          rec.matched
+                          rec.matched && !rec.hasCriticalFindings
                             ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
                             : "bg-amber-500/10 border-amber-500/30 text-amber-300"
                         }`}
                       >
-                        {rec.matched ? (
+                        {rec.matched && !rec.hasCriticalFindings ? (
                           <CheckCircle2 className="w-3 h-3" />
                         ) : (
                           <AlertTriangle className="w-3 h-3" />
                         )}
                         {rec.matched
-                          ? `Cuadra vs "${rec.label}" (fila ${rec.totalRowExcel})`
+                          ? rec.hasCriticalFindings
+                            ? `Cuadra con referencia · revisar hallazgos`
+                            : `Cuadra vs "${rec.label}" (fila ${rec.totalRowExcel})`
                           : `Revisar cuadre vs "${rec.label}" (fila ${rec.totalRowExcel})`}
                       </span>
                     )}
@@ -2346,6 +2800,39 @@ export default function ExcelReportBuilder() {
                   </div>
                 </div>
               )}
+            </div>
+          ) : (
+            <div className="flex-1 min-h-0 bg-[#141416] border border-[#232326] rounded-xl p-8 flex flex-col items-center justify-center text-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-[#1c1c20] border border-[#27272A] flex items-center justify-center text-emerald-400">
+                <FileSpreadsheet className="w-6 h-6" />
+              </div>
+              <div className="max-w-md space-y-1.5">
+                <h2 className="text-base font-semibold text-zinc-100">
+                  Sube un Excel o prueba el archivo de ejemplo
+                </h2>
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  Arqueo limpia títulos, celdas combinadas, fórmulas y subtotales automáticamente en tu navegador,
+                  cuadra los totales y genera gráficas y auditoría SHA-256 sin subir tus datos.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => inputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition-colors"
+                >
+                  Subir Excel / CSV
+                </button>
+                <button
+                  type="button"
+                  disabled={loadingDemo}
+                  onClick={loadDemoFile}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1c1c20] hover:bg-[#27272A] border border-[#27272A] text-xs font-medium text-zinc-200 transition-colors disabled:opacity-50"
+                >
+                  <Play className="w-3.5 h-3.5 text-emerald-400" />
+                  {loadingDemo ? "Generando demo..." : "Cargar Excel de ejemplo"}
+                </button>
+              </div>
             </div>
           )}
         </section>

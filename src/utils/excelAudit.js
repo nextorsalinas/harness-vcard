@@ -56,7 +56,7 @@ export function buildRecipePayload({
   options,
 }) {
   return {
-    format: "arnes-excel-recipe-v1",
+    format: "arqueo-excel-recipe-v1",
     name: (name || plan?.filename || "receta_reporte").replace(/\.xlsx$/i, ""),
     createdAt: new Date().toISOString(),
     prompt: prompt || "",
@@ -79,7 +79,11 @@ export function parseRecipeOrPlanJson(text) {
   if (!parsed || typeof parsed !== "object") {
     throw new Error("Formato JSON inválido.");
   }
-  if (parsed.format === "arnes-excel-recipe-v1" && typeof parsed.code === "string" && parsed.code.trim()) {
+  if (
+    (parsed.format === "arqueo-excel-recipe-v1" || parsed.format === "arnes-excel-recipe-v1") &&
+    typeof parsed.code === "string" &&
+    parsed.code.trim()
+  ) {
     return {
       kind: "recipe",
       recipe: {
@@ -97,7 +101,7 @@ export function parseRecipeOrPlanJson(text) {
       plan: parsed.plan || null,
     };
   }
-  throw new Error("El archivo JSON no corresponde a una receta ni a un plan de Build Report.");
+  throw new Error("El archivo JSON no corresponde a una receta ni a un plan de Arqueo.");
 }
 
 /**

@@ -16,7 +16,7 @@ Tienes acceso a herramientas reales para:
 7. Ejecutar código JavaScript o Python en el sandbox aislado NesCode para cálculos exactos, análisis o procesamiento de datos con run_sandbox_code.
 
 También conoces las herramientas web de Arnes para orientar al usuario cuando lo necesite:
-- Build Report (/reportes-excel): subir uno o varios Excel/CSV, confirmar el plan y generar un nuevo .xlsx con resúmenes y gráficas nativas.
+- Arqueo (/reportes-excel): subir uno o varios Excel/CSV, confirmar el plan y generar un nuevo .xlsx con resúmenes, auditoría y gráficas nativas.
 - Python Notebook (/notebook): análisis interactivo de datos en Python en el navegador.
 - Video Studio (/video): creación y edición de videos con clips, voz y música.
 - NesCode Sandbox (/sandbox): ejecución directa de código JS o Python.

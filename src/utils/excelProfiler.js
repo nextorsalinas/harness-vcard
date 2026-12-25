@@ -1,8 +1,9 @@
 import * as XLSX from "xlsx";
-import { normalizeWorksheet } from "./excelNormalizer";
+import { normalizeWorksheetTables } from "./excelNormalizer";
 
 const EXCEL_ERROR_RE = /^#(N\/A|REF!|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!|CALC!|SPILL!)$/i;
-const CURRENCY_TEXT_RE = /^[\$\€\£]\s*-?\d[\d.,]*$|^-?\d[\d.,]*\s*(mxn|usd|eur|pesos?)$/i;
+const CURRENCY_TEXT_RE =
+  /^(?:(?:(?:us|mx)?[\$\€\£]|usd|mxn|eur)\s*-?\d[\d.,]*(?:\s*(?:mxn|usd|eur|pesos?|d[oó]lares?|dlls?))?|-?\d[\d.,]*\s*(?:mxn|usd|eur|pesos?|d[oó]lares?|dlls?))$/i;
 const PERCENT_TEXT_RE = /^-?\d[\d.,]*\s*%$/;
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s]\d{2}:\d{2}(?::\d{2})?)?$/;
 const SLASH_DATE_RE = /^(\d{1,2})([\/\-])(\d{1,2})\2(\d{2,4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/;
@@ -305,7 +306,10 @@ export function extractFileSchema(fileName, buffer, sampleLimit = 2000, sheetOve
   });
   const csvTotal = isCsv ? countCsvLines(buffer) : null;
 
-  const sheets = wb.SheetNames.map((sheetName) => {
+  const sheets = [];
+  const usedNames = new Set();
+
+  for (const sheetName of wb.SheetNames) {
     const ws = wb.Sheets[sheetName];
     const override = sheetOverrides[sheetName] || {};
     const excludeTotals = override.excludeTotals !== undefined ? Boolean(override.excludeTotals) : true;
@@ -317,42 +321,64 @@ export function extractFileSchema(fileName, buffer, sampleLimit = 2000, sheetOve
     const range = ws && ws["!ref"] ? XLSX.utils.decode_range(ws["!ref"]) : null;
     const rawRowCount = range ? range.e.r - range.s.r + 1 : 0;
 
-    const norm = normalizeWorksheet(ws, { headerRowOverride, excludeTotals });
-    const profile = profileSheet(norm.rows, norm.columns, norm.colMeta);
-    const totalRowsReal = csvTotal !== null ? csvTotal : norm.rows.length;
-    const isSampled =
-      rawRowCount >= sampleLimit && (csvTotal === null || csvTotal > sampleLimit);
-
-    // En muestra parcial, evitar falso negativo de cuadre si el total real aún no se leyó
-    const normMeta = {
-      ...norm.normMeta,
-      excludeTotals,
+    const tables = normalizeWorksheetTables(ws, {
       headerRowOverride,
-      reconciliation:
-        isSampled && norm.normMeta.reconciliation && !norm.normMeta.reconciliation.matched
-          ? null
-          : norm.normMeta.reconciliation,
-    };
-
-    return {
+      excludeTotals,
+      workbook: wb,
       sheetName,
-      columns: norm.columns,
-      merges: norm.stats.merges,
-      formulas: norm.stats.formulas,
-      uncachedFormulas: norm.stats.uncachedFormulas,
-      excelErrors: norm.stats.excelErrors,
-      normMeta,
-      profile,
-      totalRowsReal,
-      isSampled,
-      sampleLimit,
-      sampleRows: norm.rows.slice(0, 4),
-      previewRows: norm.rows.slice(0, 50),
-      previewDisplayRows: (norm.displayRows || norm.rows).slice(0, 50),
-      rawRows: norm.rawRows,
-      rawRowsIndexed: norm.rawRowsIndexed,
-    };
-  });
+    });
+
+    for (const t of tables) {
+      const { norm } = t;
+      let displaySheetName = t.tableName;
+      if (usedNames.has(displaySheetName.toLowerCase())) {
+        let n = 2;
+        while (usedNames.has(`${displaySheetName.slice(0, 23)}_${n}`.toLowerCase())) n += 1;
+        displaySheetName = `${displaySheetName.slice(0, 23)}_${n}`;
+      }
+      usedNames.add(displaySheetName.toLowerCase());
+
+      const profile = profileSheet(norm.rows, norm.columns, norm.colMeta);
+      const totalRowsReal = csvTotal !== null ? csvTotal : norm.rows.length;
+      const isSampled =
+        rawRowCount >= sampleLimit && (csvTotal === null || csvTotal > sampleLimit);
+
+      // En muestra parcial, evitar falso negativo de cuadre si el total real aún no se leyó
+      const normMeta = {
+        ...norm.normMeta,
+        excludeTotals,
+        headerRowOverride,
+        reconciliation:
+          isSampled && norm.normMeta.reconciliation && !norm.normMeta.reconciliation.matched
+            ? null
+            : norm.normMeta.reconciliation,
+      };
+
+      sheets.push({
+        sheetName: displaySheetName,
+        sourceSheetName: sheetName,
+        columns: norm.columns,
+        merges: norm.stats.merges,
+        formulas: norm.stats.formulas,
+        formulasEvaluated: norm.stats.formulasEvaluated || 0,
+        formulasCached: norm.stats.formulasCached || 0,
+        uncachedFormulas: norm.stats.uncachedFormulas,
+        initialUncachedFormulas: norm.stats.initialUncachedFormulas || 0,
+        unresolvedFormulas: norm.stats.unresolvedFormulas || 0,
+        excelErrors: norm.stats.excelErrors,
+        normMeta,
+        profile,
+        totalRowsReal,
+        isSampled,
+        sampleLimit,
+        sampleRows: norm.rows.slice(0, 4),
+        previewRows: norm.rows.slice(0, 50),
+        previewDisplayRows: (norm.displayRows || norm.rows).slice(0, 50),
+        rawRows: norm.rawRows,
+        rawRowsIndexed: norm.rawRowsIndexed,
+      });
+    }
+  }
   return { fileName, sheets };
 }
 

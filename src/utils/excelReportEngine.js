@@ -12,19 +12,26 @@ from openpyxl.styles import Font, PatternFill, Alignment
 _SUM_FORMULA_RE = re.compile(r"\\b(SUM|SUBTOTAL|SUMA|SUBTOTALES)\\s*\\(", re.IGNORECASE)
 _SUMMARY_FORMULA_RE = re.compile(r"\\b(SUM|SUBTOTAL|SUMA|SUBTOTALES|AVERAGE|PROMEDIO|MAX|MIN|MEDIAN|MEDIANA|COUNT|COUNTA|CONTAR|CONTARA)\\s*\\(", re.IGNORECASE)
 _TOTAL_LABEL_RE = re.compile(
-    r"^(gran\\s+)?(sub\\s*-?\\s*)?total(es)?(\\s+general|\\s+global|\\s+final|\\s+acumulado|\\s+neto|\\s+por\\b|\\s+de\\b|\\s*:)?$|^total(es)?\\s+[a-záéíóúñ0-9\\s-]{1,40}$|^suma(\\s+total|\\s+general)?$",
+    r"^(gran\\s+)?(sub\\s*-?\\s*)?total(es)?(\\b[\\s:()\\-a-záéíóúñ0-9./]{0,45})?$|^suma(\\s+(total|general|de\\b[\\s\\w]{0,30}))?$",
     re.IGNORECASE,
 )
 _SUMMARY_LABEL_RE = re.compile(
-    r"^(gran\\s+)?(sub\\s*-?\\s*)?total(es)?(\\s+general|\\s+global|\\s+final|\\s+acumulado|\\s+neto|\\s+por\\b|\\s+de\\b|\\s*:)?$|^total(es)?\\s+[a-záéíóúñ0-9\\s-]{1,40}$|^suma(\\s+total|\\s+general)?$|^promedio(s)?(\\s+general)?$|^m[aá]ximo(s)?$|^m[ií]nimo(s)?$|^mediana$|^conteo$|^desviaci[oó]n(\\s+est[aá]ndar)?$",
+    r"^(gran\\s+)?(sub\\s*-?\\s*)?total(es)?(\\b[\\s:()\\-a-záéíóúñ0-9./]{0,45})?$|^suma(\\s+(total|general|de\\b[\\s\\w]{0,30}))?$|^promedio(s)?(\\b[\\s:()\\-a-záéíóúñ0-9./]{0,40})?$|^media(\\s+aritm[eé]tica)?$|^m[aá]ximo(s)?(\\b[\\s:()\\-a-záéíóúñ0-9./]{0,30})?$|^m[ií]nimo(s)?(\\b[\\s:()\\-a-záéíóúñ0-9./]{0,30})?$|^mediana(\\b[\\s:()\\-a-záéíóúñ0-9./]{0,30})?$|^conteo(\\b[\\s:()\\-a-záéíóúñ0-9./]{0,30})?$|^desviaci[oó]n(\\s+est[aá]ndar)?$",
     re.IGNORECASE,
 )
 _CURRENCY_COL_RE = re.compile(r"(precio|subtotal|iva|total|importe|monto|costo|sueldo|salario|ingreso|utilidad|ganancia|margen|facturaci[oó]n|pago|abono|cargo|saldo)", re.IGNORECASE)
 _NON_CURRENCY_COL_RE = re.compile(r"(cantidad|unidades|piezas|conteo|num_|numero|folio|id\\b|clave|codigo|c[oó]digo|ventas$|^ventas\\b|porcentaje|%|tasa)", re.IGNORECASE)
 _PERCENT_COL_RE = re.compile(r"(porcentaje|tasa|%|variaci[oó]n\\s*%|margen\\s*%)", re.IGNORECASE)
-_NUM_STR_RE = re.compile(r"^[\\$\\€\\£]?\\s*-?\\d[\\d.,]*\\s*%?$")
-_DATE_STR_RE = re.compile(r"^(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/\\-]\\d{1,2}[/\\-]\\d{2,4})")
+_NUM_STR_RE = re.compile(r"^(?:[\\$\\€\\£]\\s*-?\\d[\\d.,]*|-?\\d[\\d.,]*\\s*(?:%|mxn|usd|eur|pesos?)?)$", re.IGNORECASE)
+_DATE_STR_RE = re.compile(r"^(\\d{4}[./-]\\d{1,2}[./-]\\d{1,2}|\\d{1,2}[./-]\\d{1,2}[./-]\\d{2,4})")
 _FOOTNOTE_RE = re.compile(r"^(\\*|nota|fuente|observaci[oó]n|elabor[oó]|cifras)", re.IGNORECASE)
+_ES_WORDS_NUM = {
+    "cero": 0, "uno": 1, "una": 1, "un": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5,
+    "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10, "once": 11, "doce": 12,
+    "trece": 13, "catorce": 14, "quince": 15, "dieciseis": 16, "diecisiete": 17,
+    "dieciocho": 18, "diecinueve": 19, "veinte": 20, "treinta": 30, "cuarenta": 40,
+    "cincuenta": 50, "sesenta": 60, "setenta": 70, "ochenta": 80, "noventa": 90, "cien": 100,
+}
 
 _audit_inputs = []
 _input_col_formats = {}
@@ -79,6 +86,105 @@ def _is_num_like(v):
             return False
         return bool(_NUM_STR_RE.match(s))
     return False
+
+def _parse_num_coerce(v):
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    if not isinstance(v, str):
+        return None
+    s = v.strip()
+    if not s or _DATE_STR_RE.match(s):
+        return None
+    low = s.lower()
+    if low in _ES_WORDS_NUM:
+        return float(_ES_WORDS_NUM[low])
+    is_pct = s.endswith("%")
+    s = re.sub(r"\\s*(mxn|usd|eur|pesos?)\\s*$", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"[\\$\\€\\£%\\s]", "", s)
+    if not s:
+        return None
+    if re.match(r"^-?\\d{1,3}(\\.\\d{3})+,\\d+$", s):
+        s = s.replace(".", "").replace(",", ".")
+    else:
+        s = s.replace(",", "")
+    try:
+        val = float(s)
+        return val / 100.0 if is_pct else val
+    except Exception:
+        return None
+
+def _eval_simple_sheet_formulas(grid, formula_grid):
+    max_r = len(grid)
+    max_c = len(grid[0]) if max_r else 0
+    cache = {}
+    visiting = set()
+
+    def col_to_idx(letters):
+        idx = 0
+        for ch in letters.upper():
+            idx = idx * 26 + (ord(ch) - 64)
+        return idx - 1
+
+    def get_val(r0, c0):
+        if r0 < 0 or r0 >= max_r or c0 < 0 or c0 >= max_c:
+            return 0.0
+        key = (r0, c0)
+        if key in cache:
+            return cache[key]
+        if key in visiting:
+            return None
+        v = grid[r0][c0]
+        f = formula_grid[r0][c0]
+        if _is_empty_val(v) and isinstance(f, str) and f.startswith("="):
+            visiting.add(key)
+            res = eval_formula(f[1:])
+            visiting.discard(key)
+            cache[key] = res
+            if res is not None:
+                grid[r0][c0] = res
+            return res
+        num = _parse_num_coerce(v)
+        val = num if num is not None else (0.0 if _is_empty_val(v) else None)
+        cache[key] = val
+        return val
+
+    def eval_range_sum(m):
+        c1, r1 = col_to_idx(m.group(1)), int(m.group(2)) - 1
+        c2, r2 = col_to_idx(m.group(3)), int(m.group(4)) - 1
+        tot = 0.0
+        for rr in range(min(r1, r2), max(r1, r2) + 1):
+            for cc in range(min(c1, c2), max(c1, c2) + 1):
+                rv = get_val(rr, cc)
+                if isinstance(rv, (int, float)):
+                    tot += rv
+        return str(tot)
+
+    def eval_formula(expr):
+        try:
+            s = expr.strip()
+            s = re.sub(
+                r"(?:SUM|SUMA)\\(\\s*\\$?([A-Za-z]{1,3})\\$?(\\d+)\\s*:\\s*\\$?([A-Za-z]{1,3})\\$?(\\d+)\\s*\\)",
+                eval_range_sum,
+                s,
+                flags=re.IGNORECASE,
+            )
+            def repl_cell(m):
+                c0, r0 = col_to_idx(m.group(1)), int(m.group(2)) - 1
+                rv = get_val(r0, c0)
+                if rv is None:
+                    raise ValueError("non-numeric")
+                return f"({float(rv)})"
+            s = re.sub(r"\\$?([A-Za-z]{1,3})\\$?(\\d+)(?!\\s*\\()", repl_cell, s)
+            if not re.match(r"^[0-9eE.+\\-*/()\\s]+$", s):
+                return None
+            return float(eval(s, {"__builtins__": {}}, {}))
+        except Exception:
+            return None
+
+    for r0 in range(max_r):
+        for c0 in range(max_c):
+            if _is_empty_val(grid[r0][c0]) and isinstance(formula_grid[r0][c0], str) and formula_grid[r0][c0].startswith("="):
+                get_val(r0, c0)
 
 def _compute_df_numeric_sums(df):
     sums = {}
@@ -190,23 +296,35 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
 
     grid = []
     fmt_grid = []
+    formula_grid = []
     summary_flags = []
+    any_formula_flags = []
     for r in range(1, max_r + 1):
         row_vals = []
         row_fmts = []
+        row_f = []
         row_sums = []
+        row_has_f = []
         for c in range(1, max_c + 1):
             cell_v = ws_val.cell(row=r, column=c)
             v = cell_v.value
             nf = cell_v.number_format
             f_val = ws_f.cell(row=r, column=c).value
-            is_sum = isinstance(f_val, str) and f_val.startswith("=") and bool(_SUMMARY_FORMULA_RE.search(f_val))
+            has_f = isinstance(f_val, str) and f_val.startswith("=")
+            is_sum = has_f and bool(_SUMMARY_FORMULA_RE.search(f_val))
             row_vals.append(v)
             row_fmts.append(nf)
+            row_f.append(f_val if has_f else None)
             row_sums.append(is_sum)
+            row_has_f.append(has_f)
         grid.append(row_vals)
         fmt_grid.append(row_fmts)
+        formula_grid.append(row_f)
         summary_flags.append(row_sums)
+        any_formula_flags.append(row_has_f)
+
+    # Evaluar fórmulas sin valor en caché antes de recortar la tabla
+    _eval_simple_sheet_formulas(grid, formula_grid)
 
     h_start_idx = max(0, min(max_r - 1, h_start - 1))
     h_end_idx = max(h_start_idx, min(max_r - 1, h_end - 1))
@@ -240,7 +358,7 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
                     parts.append(txt)
         b_val = grid[h_end_idx][ci]
         bottom_lbl = str(b_val).strip() if not _is_empty_val(b_val) else ""
-        has_body = any(not _is_empty_val(grid[rr][ci]) for rr in range(h_end_idx + 1, max_r))
+        has_body = any(not _is_empty_val(grid[rr][ci]) or any_formula_flags[rr][ci] for rr in range(h_end_idx + 1, max_r))
         if not parts and not has_body:
             continue
         active_cols.append(ci)
@@ -268,6 +386,8 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
         seen_names[name] = cnt
         clean_cols.append(name if cnt == 1 else f"{name}_{cnt}")
 
+    norm_hdr_keys = [c.strip().lower() for c in clean_cols]
+
     # Capturar number_format original de cada columna (moneda, fecha, porcentaje)
     for k, ci in enumerate(active_cols):
         for rr in range(h_end_idx + 1, min(h_end_idx + 30, max_r)):
@@ -285,11 +405,11 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
         has_num = False
         for ci in active_cols:
             v = grid[end_r][ci]
-            if not _is_empty_val(v):
+            if not _is_empty_val(v) or any_formula_flags[end_r][ci]:
                 non_empty += 1
-                if not first_txt:
+                if not first_txt and not _is_empty_val(v):
                     first_txt = str(v).strip()
-                if _is_num_like(v) or summary_flags[end_r][ci]:
+                if _is_num_like(v) or any_formula_flags[end_r][ci]:
                     has_num = True
         if non_empty == 0:
             saw_blank = True
@@ -301,29 +421,41 @@ def leer_tabla_limpia(nombre_archivo, sheet_name=None, header_row=None, exclude_
         break
 
     data_rows = []
+    min_hdr_matches = len(active_cols) if len(active_cols) < 3 else max(3, int(len(active_cols) * 0.6 + 0.99))
     for rr in range(h_end_idx + 1, end_r + 1):
         non_empty = 0
         sum_cnt = 0
+        f_cnt = 0
         first_txt = ""
         first_idx = -1
         num_cnt = 0
+        hdr_matches = 0
         for k, ci in enumerate(active_cols):
             v = grid[rr][ci]
-            if _is_empty_val(v):
+            has_f = any_formula_flags[rr][ci]
+            if _is_empty_val(v) and not has_f:
                 continue
             non_empty += 1
+            if has_f:
+                f_cnt += 1
             if summary_flags[rr][ci]:
                 sum_cnt += 1
-            if first_idx == -1 and not _is_num_like(v):
-                first_txt = str(v).strip()
-                first_idx = k
-            if _is_num_like(v):
-                num_cnt += 1
+            if not _is_empty_val(v):
+                if not has_f and isinstance(v, str) and v.strip().lower() == norm_hdr_keys[k]:
+                    hdr_matches += 1
+                if first_idx == -1 and not _is_num_like(v) and not has_f:
+                    first_txt = str(v).strip()
+                    first_idx = k
+                if _is_num_like(v):
+                    num_cnt += 1
         if non_empty == 0:
             continue
         if excl:
+            if f_cnt == 0 and hdr_matches >= min_hdr_matches:
+                continue
             label_is_sum = (0 <= first_idx <= 2) and bool(_SUMMARY_LABEL_RE.match(first_txt))
-            is_tot = (sum_cnt > 0 and (label_is_sum or non_empty <= max(len(active_cols) - 1, 2))) or (label_is_sum and num_cnt >= 1)
+            is_sparse = non_empty <= max(len(active_cols) - 1, 2)
+            is_tot = (sum_cnt > 0 and (label_is_sum or is_sparse)) or (label_is_sum and (num_cnt >= 1 or f_cnt >= 1 or is_sparse))
             if is_tot:
                 continue
         data_rows.append([grid[rr][ci] for ci in active_cols])
@@ -485,7 +617,7 @@ def _append_audit_sheet(wb, report):
     mono_font = Font(name="Consolas", size=8, color="334155")
 
     ws.merge_cells("A1:F1")
-    ws["A1"] = "CERTIFICADO DE AUDITORIA — BUILD REPORT (PROCESAMIENTO 100% LOCAL)"
+    ws["A1"] = "CERTIFICADO DE AUDITORIA — ARQUEO (PROCESAMIENTO 100% LOCAL)"
     ws["A1"].fill = title_fill
     ws["A1"].font = title_font
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
