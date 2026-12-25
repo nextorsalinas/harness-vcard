@@ -55,7 +55,6 @@ import {
   exportCleanWorkbookXlsx,
   buildLocalCleanPlan,
 } from "../utils/excelNormalizer";
-import { createDemoWorkbookBytes } from "../utils/demoWorkbook";
 
 const CHART_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"];
 
@@ -255,7 +254,7 @@ function toWinAnsi(str) {
     .replace(/[^\x20-\x7E\xA0-\xFF]/g, "");
 }
 
-export default function ExcelReportBuilder({ autoLoadDemo = false, demoTrigger = 0 } = {}) {
+export default function ExcelReportBuilder() {
   const [files, setFiles] = useState([]);
   const [selectedFile, setSelectedFile] = useState(null);
   const [selectedSheetIdx, setSelectedSheetIdx] = useState(0);
@@ -274,7 +273,6 @@ export default function ExcelReportBuilder({ autoLoadDemo = false, demoTrigger =
   const [exportFormat, setExportFormat] = useState("xlsx");
   const [previewMode, setPreviewMode] = useState("clean"); // clean | raw
   const [exportingClean, setExportingClean] = useState(false);
-  const [loadingDemo, setLoadingDemo] = useState(false);
   const [zeroDataMode, setZeroDataMode] = useState(true);
   const [includeAuditSheet, setIncludeAuditSheet] = useState(true);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
@@ -304,63 +302,11 @@ export default function ExcelReportBuilder({ autoLoadDemo = false, demoTrigger =
     }
   });
   const inputRef = useRef(null);
-  const demoAutoLoadedRef = useRef(false);
 
   useEffect(() => {
     localStorage.setItem("arqueo_excel_filters", JSON.stringify(filters));
   }, [filters]);
   const planInputRef = useRef(null);
-
-  const loadDemoFile = async () => {
-    if (loadingDemo) return;
-    setLoadingDemo(true);
-    setErrorMsg("");
-    try {
-      const demo = await createDemoWorkbookBytes();
-      const rawSchema = extractFileSchema(demo.name, demo.bytes);
-      const entry = {
-        name: demo.name,
-        size: demo.bytes.length,
-        rawBytes: demo.bytes,
-        rawSchema,
-        anonBytes: null,
-        anonSchema: null,
-        maskedCols: [],
-        sampleLimit: 2000,
-        sheetOverrides: {},
-      };
-      setFiles((prev) => {
-        const map = new Map(prev.map((p) => [p.name, p]));
-        map.set(entry.name, entry);
-        return Array.from(map.values());
-      });
-      setSelectedFile(entry.name);
-      setSelectedSheetIdx(0);
-      setPreviewMode("clean");
-      setPlan(null);
-      setResultFile(null);
-      setResultCharts([]);
-      setResultAudit(null);
-      setStep("input");
-    } catch (err) {
-      setErrorMsg(err?.message || "No se pudo generar el archivo Excel de ejemplo.");
-    } finally {
-      setLoadingDemo(false);
-    }
-  };
-
-  useEffect(() => {
-    if (autoLoadDemo && !demoAutoLoadedRef.current) {
-      demoAutoLoadedRef.current = true;
-      loadDemoFile();
-    }
-  }, [autoLoadDemo]);
-
-  useEffect(() => {
-    if (demoTrigger > 0) {
-      loadDemoFile();
-    }
-  }, [demoTrigger]);
 
   const handleFilesSelected = async (fileList) => {
     const added = [];
@@ -1094,9 +1040,6 @@ export default function ExcelReportBuilder({ autoLoadDemo = false, demoTrigger =
             <FileSpreadsheet className="w-4 h-4" />
           </div>
           <h1 className="text-lg font-semibold tracking-tight">Arqueo</h1>
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#1c1c20] border border-[#27272A] text-zinc-400">
-            v4.3
-          </span>
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
               zeroDataMode
@@ -2378,7 +2321,7 @@ export default function ExcelReportBuilder({ autoLoadDemo = false, demoTrigger =
                 </button>
               </div>
             </div>
-          ) : activeFile && activeSheet ? (
+          ) : activeFile && activeSheet && (
             <div className="flex-1 min-h-0 bg-[#141416] border border-[#232326] rounded-xl p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
                 <div className="flex items-center gap-2.5 flex-wrap">
@@ -2800,39 +2743,6 @@ export default function ExcelReportBuilder({ autoLoadDemo = false, demoTrigger =
                   </div>
                 </div>
               )}
-            </div>
-          ) : (
-            <div className="flex-1 min-h-0 bg-[#141416] border border-[#232326] rounded-xl p-8 flex flex-col items-center justify-center text-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-[#1c1c20] border border-[#27272A] flex items-center justify-center text-emerald-400">
-                <FileSpreadsheet className="w-6 h-6" />
-              </div>
-              <div className="max-w-md space-y-1.5">
-                <h2 className="text-base font-semibold text-zinc-100">
-                  Sube un Excel o prueba el archivo de ejemplo
-                </h2>
-                <p className="text-xs leading-relaxed text-zinc-400">
-                  Arqueo limpia títulos, celdas combinadas, fórmulas y subtotales automáticamente en tu navegador,
-                  cuadra los totales y genera gráficas y auditoría SHA-256 sin subir tus datos.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => inputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition-colors"
-                >
-                  Subir Excel / CSV
-                </button>
-                <button
-                  type="button"
-                  disabled={loadingDemo}
-                  onClick={loadDemoFile}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1c1c20] hover:bg-[#27272A] border border-[#27272A] text-xs font-medium text-zinc-200 transition-colors disabled:opacity-50"
-                >
-                  <Play className="w-3.5 h-3.5 text-emerald-400" />
-                  {loadingDemo ? "Generando demo..." : "Cargar Excel de ejemplo"}
-                </button>
-              </div>
             </div>
           )}
         </section>
