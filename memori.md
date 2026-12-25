@@ -4,40 +4,41 @@ Documento de continuidad para retomar el desarrollo exactamente donde quedó la 
 
 ---
 
-## 0. LEER PRIMERO — Estado al 24/12/2026 y cómo continuar (Antigravity u otro agente)
+## 0. LEER PRIMERO — Estado al 25/12/2026 y cómo continuar (Antigravity u otro agente)
 
-**Dónde quedamos:** todo lo trabajado está en `main`, commiteado y respaldado en GitHub (`nextorsalinas/harness-vcard`); producción en https://arnes-two.vercel.app (tras el commit de hoy queda pendiente desplegar a Vercel). Detalle de cada módulo en las secciones 4a–4i.
+**Dónde quedamos:** todo lo trabajado está en `main`, commiteado y respaldado en GitHub (`nextorsalinas/harness-vcard`, hasta `31024e0`); producción en https://arnes-two.vercel.app (verificar despliegue automático o desplegar a Vercel tras los commits de Arqueo). Detalle de cada módulo en las secciones 4a–4i.
 
 **Reglas que no se rompen**
 - Todo a **$0/mes** (planes gratuitos). No proponer servicios de pago sin preguntar.
 - **Nunca** escribir, imprimir ni commitear secretos (`.env*`, `deepssek.txt`, tokens, contraseñas de Vercel/Superset/n8n). Pedir al usuario que los ponga en Vercel (Settings → Environment Variables).
 - Roles de acceso: `admin` / `creator` / `user` (ver 4f). `creator` solo ve QR, Notebook, Video Studio, Reportes Excel y Primas; el agente RuBi Cheques es solo `admin`.
-- Windows + PowerShell 5.1: encadenar con `;`. `npx` no funciona en este equipo: usar `node node_modules\vite\bin\vite.js build` para compilar. No hay eslint.
-- Despliegue: copia limpia del HEAD en `C:\Users\nsalinas\scratch\arnes-deploy-notebook` y `vercel --prod --yes` (ver 4h). El push a GitHub lo hace el usuario desde su terminal.
+- En `/reportes-excel` (**Arqueo**): **NO agregar vista demo ni badge de versión** en el encabezado; conservar el panel original de Arnes y solo traer las funcionalidades del motor de Arqueo.
+- Windows + PowerShell 5.1: encadenar con `;`. `npx` no funciona en este equipo: usar `node node_modules\vite\bin\vite.js build` para compilar y `npm test` para la suite de Arqueo. No hay eslint.
+- Despliegue: copia limpia del HEAD en `C:\Users\nsalinas\scratch\arnes-deploy-notebook` y `vercel --prod --yes` (ver 4h).
 - Archivos sin seguimiento a propósito (no commitear): `Captura de pantalla 2026-12-11 164405.png`, `arneslogo.jpeg`, `isotipo.jpeg`.
 - No iniciar servidores locales sin que el usuario lo pida; detener los que se inicien.
 
 **Pendientes, por prioridad**
-1. **Build Report (`/reportes-excel`) — hoja de ruta hacia producto comercial seguro y auditable (ver 4i):**
-   - **Fases 1, 2 y 3 completadas** (Modo Cero Datos + Inspector de Privacidad + Normalizador Capa 0 + `leer_tabla_limpia` + Auditoría SHA-256 + hoja `Auditoria` automática + fórmulas nativas + **Recetas determinísticas reutilizables sin IA**).
-   - Pendiente inmediato: subir commits (`git push origin main`), desplegar a Vercel y probar Fases 1–3 en vivo con archivos reales y DeepSeek.
-   - Siguiente etapa: **Fase 4** (salida como producto comercial independiente: dominio/landing, proveedor Zero Data Retention o BYOK, planes).
+1. **Arqueo (`/reportes-excel`, antes Build Report) — hoja de ruta hacia producto comercial seguro y auditable (ver 4i):**
+   - **Fases 1, 2, 3 y motor Arqueo v4.3 portados y verificados** (`npm test` 7/7 OK, `npm run build` OK): evaluador local de fórmulas (`VLOOKUP`/`IF`/`$` entre hojas), detección multi-tabla en una misma hoja, conversión de montos en texto + `Monto MXN` con `C2`, gráficas por hoja según rol de columna, cuadre por rango real de totales parciales, cuarentena de filas inválidas/`#N/A`, detección de IDs repetidos (incl. `"No. empleado"` sin marcar `Concepto`/`Categoría` en Gastos) y panel original sin vista demo.
+   - Pendiente inmediato: probar `/reportes-excel` en producción (`https://arnes-two.vercel.app`) y continuar la **Fase 4** en el repositorio independiente `nextorsalinas/arqueo` (auth, planes y lanzamiento).
 2. Seguridad: rotar la clave de DeepSeek pegada en el chat y la de `deepssek.txt`; quitar `NODE_TLS_REJECT_UNAUTHORIZED=0` del equipo; despublicar el flujo n8n "Incidencias OTC" (webhook público, ya reemplazado por `/primas`).
 3. Verificar en vivo: guion con IA de Video Studio (usa `DEEPSEEK_API_KEY` de Vercel), PDF/PowerPoint del agente RuBi Cheques, gráficos matplotlib del Notebook, cifras de Superset vs Dashboard 3.
 4. Decisión abierta: HyperFrames como servidor de renderizado para videos largos (ver 4b; falta definir hosting sin costo). Oracle: el usuario evalúa activar su plan; la VM `163.192.152.225` estaba caída y `api/sandbox.js` (NesCode) depende de ella.
 5. Mejoras posibles de Primas Dominicales: formato condicional no se lee (solo relleno de celda); si algún archivo cambia la estructura (meses en fila 2, días en filas 3-4, datos desde la fila 5) hay que ajustar `src/utils/primasDominicales.js`.
 
-**Cómo retomar:** leer esta sección y la 4a–4h; `git log --oneline -15`; compilar con el comando de arriba antes y después de cada cambio; actualizar este archivo al terminar y hacer commit en una rama nueva o en `main` si el usuario lo pide.
+**Cómo retomar:** leer esta sección y la 4a–4i; `git log --oneline -15`; correr `npm test` y compilar antes y después de cada cambio; actualizar este archivo al terminar y hacer commit.
 
 ---
 
 ## 1. Información General del Entorno y Despliegue
 - **Workspace:** `c:\Users\nsalinas\Documents\nuevos\plantilla\cheques-digitales`
-- **Repositorio GitHub:** `nextorsalinas/harness-vcard` (rama `main`, último commit local: `c4e0ea2`)
-  - *Nota:* `git push origin main` falla en entornos no interactivos porque Git Credential Manager no puede abrir ventana de login. El usuario hace `git push` desde su terminal local; para desplegar directo se usa `vercel --prod --yes`.
+- **Repositorio GitHub:** `nextorsalinas/harness-vcard` (rama `main`, actualizado hasta `31024e0`)
+  - *Nota:* en local Windows `git push origin main` puede requerir terminal interactiva del usuario; para desplegar directo se usa `vercel --prod --yes`.
 - **Producción Vercel:** `https://arnes-two.vercel.app`
   - Proyecto Vercel: `arnes` (`prj_3e1w18sZ5IXPSI990aVgJCKHKm4T`)
-  - Último deploy: `dpl_84fXwa33EZ2Je4dzgyr7YsjVNwvD` (`READY`)
+  - Último deploy registrado: `dpl_84fXwa33EZ2Je4dzgyr7YsjVNwvD` (`READY`)
+- **Pruebas automatizadas:** `npm test` (`tests/multiTableAndLookups.test.cjs`, 7 casos para motor Excel/Arqueo).
 - **Shell del entorno:** Windows PowerShell 5.1 (usar `;` en lugar de `&&`).
 - **Restricción clave del usuario:** Mantener todo en **capa gratuita (\$0/mes)**.
 - **Autenticación:** Toda ruta de UI (excepto `/embed/:agentId`) y toda API bajo `/api/*` está protegida con `ARNES_ACCESS_PASSWORD` en `api/_auth.js` (`verifyAuth(req)`) y `api/auth.js`.
@@ -164,7 +165,7 @@ Pendiente:
 
 ---
 
-## 4i. Build Report / Reportes Excel — Fases 1–3: Privacidad, Normalización Capa 0, Auditoría y Recetas sin IA (24/12/2026)
+## 4i. Arqueo (antes Build Report) / Reportes Excel — Fases 1–4 y port de motor v4.3 (24–25/12/2026)
 - Visión acordada con el usuario: evolucionar `/reportes-excel` en una alternativa privada, efímera (procesamiento 100% local en navegador vía Pyodide) y auditable frente a subir archivos a ChatGPT, con miras a comercializarla como producto independiente.
 - Plan en 4 fases:
   1. **Fase 1 (completada, build OK y pruebas unitarias OK):**
@@ -178,14 +179,20 @@ Pendiente:
      - Paridad en Python (`src/utils/excelReportEngine.js`): helper inyectado `leer_tabla_limpia(nombre_archivo, sheet_name=None)` que lee con `openpyxl` (`data_only=True` + `data_only=False`) usando exactamente `_sheet_configs` aprobados desde la UI (`buildSheetConfigsMap`). `api/excel-report-ai.js` instruye a la IA a usar siempre `leer_tabla_limpia(...)`.
      - UI en `ExcelReportBuilder.jsx`: selector *Tabla limpia / Hoja original*, barra de normalización con ajuste manual de fila de encabezado (y clic directo en cualquier fila en vista Original), checkbox *Excluir totales* y sello verde/ámbar de cuadre contra el total original.
   3. **Fase 3 (completada, build OK y pruebas de SHA-256/recetas/Python OK):**
-     - Nuevo utilitario `src/utils/excelAudit.js`: cálculo criptográfico `SHA-256` vía WebCrypto (`computeSha256Hex`, `buildInputFingerprints`), formato de receta determinística `arnes-excel-recipe-v1` (`buildRecipePayload`, `parseRecipeOrPlanJson`), auto-mapeo inteligente para archivos renombrados mes a mes (`autoMatchRecipeFiles`) y validación de columnas (`validateRecipeMapping`).
+     - Nuevo utilitario `src/utils/excelAudit.js`: cálculo criptográfico `SHA-256` vía WebCrypto (`computeSha256Hex`, `buildInputFingerprints`), formato de receta determinística `arqueo-excel-recipe-v1` (retrocompatible con `arnes-excel-recipe-v1`), auto-mapeo inteligente para archivos renombrados mes a mes (`autoMatchRecipeFiles`) y validación de columnas (`validateRecipeMapping`).
      - Auditoría automática en Pyodide (`src/utils/excelReportEngine.js`): `leer_tabla_limpia` registra automáticamente filas y sumas de control de entrada; `registrar_auditoria(info)` captura `join_type`, `unmatched_rows`, `filters_applied` y notas; `exportar_xlsx` concilia automáticamente entrada vs. salida, detecta caídas de filas sin filtro, cuenta fórmulas nativas y adjunta la pestaña **`Auditoria`** al `.xlsx` (con huellas SHA-256, sumas de control y el código Python exacto ejecutado).
      - `api/excel-report-ai.js`: instruye a usar **fórmulas nativas de Excel** (`=SUM`, `=AVERAGE`, `=SUMIFS`) en totales/pivotes/comparativos y a reportar cruces/filtros con `registrar_auditoria(...)`.
      - UI en `ExcelReportBuilder.jsx`: checkbox `Hoja Auditoría`, botón **`Guardar receta`** (`.recipe.json`), tarjeta **Receta local cargada** con mapeo de archivos y botón **`Ejecutar local (sin IA)`** (0 llamadas de red a IA), barra de conciliación rápida y pestaña **`Auditoría`** (tarjetas KPI, sumas de control, huellas SHA-256 y visor de código Python con Copiar / Descargar `.py`).
      - **Fix probado con archivo real (`reporte_ventas_200.xlsx`):** preservación automática de `number_format` original (`$#,##0.00`, `dd/mm/yyyy`, `0.0%`) en `_preserve_workbook_formats` al exportar `.xlsx` (incluso al quitar fórmulas) y en vista previa/resultado (`previewDisplayRows`); detección y exclusión de filas resumen `TOTALES`/`PROMEDIO`/`MÁXIMO`/`MÍNIMO` (`AVERAGE`/`MAX`/`MIN`/`MEDIAN`/`COUNT`); evitar propagar merges horizontales de 1 fila en cuerpo (`A206:E209`).
      - **Descarga directa de tabla limpia y flujo "Siguiente (sin IA)" (`buildLocalCleanPlan` + `exportCleanWorkbookXlsx` + `src/utils/excelLocalCharts.js`):** en la Vista previa, el botón **`Descargar limpia`** exporta directo `*_limpio.xlsx` (valores puros sin títulos, combinadas ni fórmulas, conservando formato moneda/fecha/porcentaje) y el botón **`Siguiente (sin IA)`** abre el **Plan de limpieza (sin IA)** detallando exactamente qué se limpió en cada hoja (`plan.joins`) y qué gráficas se generarán, y al dar *Generar Excel limpio* produce el resultado completo con pestañas **`Tabla`**, **`Gráficas`** (interactivas Recharts con formato moneda `$1,864,224.40` / `$2M`, porcentaje y etiquetas de eje X completas) y **`Auditoría`**, más las hojas **`Graficas`** (tablas resumen con `=SUM(...)` e imágenes PNG generadas en `<canvas>`) y **`Auditoria`** (SHA-256 + cuadre) dentro del `.xlsx` en < 1 s sin gastar IA ni Pyodide.
      - **Encabezados multi-nivel sin prefijos redundantes (`excelNormalizer.js` y `leer_tabla_limpia` en `excelReportEngine.js`):** solo se prefija `Grupo > Subcol` cuando el nombre inferior se repite entre grupos (p. ej. `Q1 > Ventas`, `Q2 > Ventas`) o está vacío; si las columnas de la fila inferior ya son únicas (p. ej. `Folio`, `Fecha`, `Vendedor` debajo de banners decorativos como `DATOS DE LA VENTA`), se conservan limpias sin prefijo y la fila decorativa se descarta como banner.
-  4. **Fase 4 (en curso — repo independiente creado):** Producto bautizado **Arqueo** y separado en repositorio privado propio `nextorsalinas/arqueo` (`https://github.com/nextorsalinas/arqueo`) con landing editorial, demo interactiva en 1 clic (`demoWorkbook.js`), workspace completo migrado, endpoint `/api/excel-report-ai` independiente y configuración Vercel a $0/mes. Pendiente: importar en Vercel, conectar Supabase/auth y cobros al salir de beta abierta.
+  4. **Fase 4 (en curso — repo independiente creado):** Producto bautizado **Arqueo** y separado en repositorio privado propio `nextorsalinas/arqueo` (`https://github.com/nextorsalinas/arqueo`) con landing editorial, demo interactiva en 1 clic (`demoWorkbook.js`), workspace completo migrado, endpoint `/api/excel-report-ai` independiente y configuración Vercel a $0/mes.
+  5. **Port del motor Arqueo v4.3 a `/reportes-excel` en Arnes (25/12/2026, commits `7e6b628` y `31024e0`):**
+     - Renombre de `Build Report` → **`Arqueo`** en encabezado de `ExcelReportBuilder.jsx`, certificado de auditoría de `excelReportEngine.js` y prompt de `api/chat.js`. **Sin vista demo y sin badge `v4.3`**: se conserva exactamente el panel original de Arnes (`ExcelReportBuilder.jsx`), manteniendo intacta la autenticación `verifyAuth` en `api/excel-report-ai.js` y retrocompatibilidad con filtros `arnes_excel_filters` y recetas `arnes-excel-recipe-v1`.
+     - **Evaluador local de fórmulas (`src/utils/excelFormulaEvaluator.js`):** soporta `VLOOKUP`/`HLOOKUP`/`XLOOKUP`/`INDEX`/`MATCH`/`LOOKUP`, `IF`/`IFERROR`/`IFNA` perezosos con comparación de texto, `IFS`/`SWITCH`, referencias entre hojas y rangos con `$`, resolución por dependencias, normalización de códigos (espacios y mayúsculas) antes de buscar registrada en Auditoría, cuarentena de `#N/A` sin convertir a `0`, y bloqueo de exportación únicamente por fórmulas no soportadas.
+     - **Detección multi-tabla en una misma hoja (`detectSheetTableSegments` + `normalizeWorksheetTables`):** separa tablas apiladas tras filas en blanco o fila de total (p. ej. `Ventas` 80 filas + `Gastos` 25 filas) con columnas, tipos, validaciones, gráficas y auditoría propias; convierte montos en texto (monedas/pesos/USD/MXN) y calcula `Monto MXN` automáticamente usando el tipo de cambio de `C2`.
+     - **Gráficas, cuadre, validaciones e IDs:** gráficas independientes por hoja eligiendo importes reales (`Valor`, `Neto`, `Monto MXN`; nunca precios/sueldos unitarios), filtros opcionales de outliers/cancelados/duplicados y recálculo de sobreescrituras manuales; conciliación por rango real de totales parciales (`SUM(G4:G48)`); cuarentena de filas inválidas (`Existencia <= 0` o vacía, descuentos/cantidades/precios inválidos, `#N/A`), alerta de `Días > 15` o `0`, normalización Title Case de nombres en mayúsculas; detección de IDs repetidos sin borrar filas (reconociendo `"No. empleado"` en Nómina y `"Clave"` en Inventario, y excluyendo `Concepto`/`Categoría` en Gastos).
+     - **Pruebas automatizadas (`npm test` → `tests/multiTableAndLookups.test.cjs`):** 7/7 en verde (Ventas 80 + Gastos 25 con 0 IDs duplicados en Gastos, variante `Concepto` en col 1, regresión `prueba2` con 7 IDs repetidos incluyendo `No. empleado`, `demoWorkbook` y bloqueo por `WEBSERVICE`).
 
 ---
 
